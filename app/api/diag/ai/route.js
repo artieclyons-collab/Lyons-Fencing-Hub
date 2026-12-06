@@ -47,6 +47,8 @@ export async function POST() {
     ["text", "Hi there I noticed your website could rank higher for fencing Gold Coast, we offer SEO packages from $199"],
     ["text", "Reacted 🙏 to “Hey mate, sorry I fell sick on the weekend”"],
     ["text", "Thanks mate see you Saturday for the footy"],
+    ["text", "can someone come and price up my back yard? the dogs keep getting out"],
+    ["text", "Hi are you able to come take a look at our boundary next week? Need it sorted before the pool guys come"],
     ["text", "Hi, I am a labourer with 3 years experience, looking for work with a fencing crew"],
     ["email", "Quote request - back fence Mudgeeraba: Hello, we are looking to replace about 18m of old paling fence with Colorbond. Could you please send through a quote? Regards, Sam"],
     ["email", "Grow your fencing business: Our agency generates fencing leads for contractors. Reply to book a free audit."],
