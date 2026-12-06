@@ -69,6 +69,7 @@ import { carryAcross, sharedKey, sameJobDrafts } from "@/lib/sharedLines";
 import { applyTemplateWording, applyWordingNow, resetWordingNow, hasSavedWording, wordingRow, wordingId } from "@/lib/templateWording";
 import { quoteFromNotes } from "@/lib/quoteFromNotes";
 import Referrals from "./Referrals";
+import NotSure from "./NotSure";
 import { NO_VISIT, NO_VISIT_LINE, VISIT_WANTED } from "@/lib/visitRequest";
 import Assistant from "./Assistant";
 
@@ -823,6 +824,8 @@ function Dashboard({ leads, quotes, invoices, materials, expenses, go, setLeads,
       <NeedsReply leads={leads} setLeads={setLeads} go={go} />
 
       <Referrals leads={leads} quotes={quotes} invoices={invoices} setLeads={setLeads} setExpenses={setExpenses} go={go} />
+
+      <NotSure expenses={expenses} setExpenses={setExpenses} setLeads={setLeads} />
 
       <div className="panel">
         <div className="panel-head">

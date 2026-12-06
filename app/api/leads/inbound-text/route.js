@@ -8,7 +8,7 @@ import { NextResponse } from "next/server";
 import crypto from "node:crypto";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { parseAvailability, parseNotesAvailability, withAvailability, detectCancellation } from "@/lib/availability";
-import { detectEnquiry, localPhone, extractAddress } from "@/lib/enquiry";
+import { detectEnquiry, localPhone, extractAddress, findJobType } from "@/lib/enquiry";
 import { detectDecision, decideQuote, saveDecision } from "@/lib/quoteDecision";
 import { decisionAlert } from "@/lib/push";
 import { draftAlternativeQuote } from "@/lib/variantDraft";
@@ -22,6 +22,8 @@ import { sendPush } from "@/lib/push";
 import { noteReferral } from "@/lib/referrals";
 import { loadTemplateWording } from "@/lib/templateWording";
 import { findEmail, hasEmail, shareEmail } from "@/lib/contactEmail";
+import { judgeEnquiry, decideEnquiry, isTapback } from "@/lib/enquiryAi";
+import { rememberUnsure, WORKISH } from "@/lib/unsure";
 import { detectBillTo, getBillTo, setBillTo, mentionsOtherHousehold } from "@/lib/billTo";
 import { SYSTEM_CATEGORY, TEXT_IN_ID } from "@/lib/systemRows";
 
@@ -80,6 +82,7 @@ export async function POST(req) {
     return NextResponse.json({ ok: true, matched: false });
   }
 
+  if (isTapback(text)) { console.log("inbound-text: ignored a reaction"); return NextResponse.json({ ok: true, matched: false, ignored: "reaction" }); }
   const { data: leads, error } = await supabaseAdmin.from("leads").select("id,name,phone,email,address,notes,status").order("inserted_at", { ascending: false });
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   // Names compare on letters and digits only, so emoji, spacing and punctuation ("Em ❤️" vs "Em") never get in the way.
@@ -125,7 +128,15 @@ export async function POST(req) {
     }
   }
   if (!lead && !byName) {
-    const enq = detectEnquiry(text);
+    let enq = detectEnquiry(text);
+    // A second opinion (lib/enquiryAi.js): a promotion that mentions fencing is not a lead, and a real request in other words is.
+    if (enq.isEnquiry || text.length >= 20) {
+      const ai = await judgeEnquiry({ channel: "text", from: rawFrom, text });
+      const d = decideEnquiry(!!enq.isEnquiry, ai);
+      if (d === "skip") { console.log(`inbound-text: not a lead (${ai?.verdict}: ${ai?.reason || ""})`); return NextResponse.json({ ok: true, matched: false, skipped: ai?.verdict }); }
+      if (d === "unsure") { await rememberUnsure(supabaseAdmin, { channel: "text", from: rawFrom, text, reason: ai?.reason }); return NextResponse.json({ ok: true, matched: false, unsure: true }); }
+      if (d === "make" && !enq.isEnquiry) enq = { isEnquiry: true, name: ai.name || null, address: ai.address || "", jobType: ai.jobType || findJobType(text) };
+    }
     if (!enq.isEnquiry) return NextResponse.json({ ok: true, matched: false });
     const phone = localPhone(rawFrom);
     const clean = text.replace(/\s*\n\s*/g, " ").slice(0, 600);
@@ -152,6 +163,22 @@ export async function POST(req) {
     console.log(`inbound-text: new lead created from a text (number ending ${from.slice(-3)})`);
     try { await sendPush(supabaseAdmin, { title: `New enquiry: ${row.name}`, body: [row.address, notes].filter(Boolean).join(" · ").slice(0, 120), tag: `lead-${row.id}`, url: "/" }); } catch {}
     return NextResponse.json({ ok: true, matched: false, created: true, leadId: row.id });
+  }
+  if (!lead && byName && text.length >= 20 && WORKISH.test(text)) {
+    const ai = await judgeEnquiry({ channel: "text", from: rawFrom, text });
+    const d = decideEnquiry(false, ai);
+    if (d === "make") {
+      const row = {
+        id: `txtn${norm(rawFrom).slice(0, 24)}`, name: rawFrom.replace(/[^\p{L}\p{N} '-]/gu, "").trim().slice(0, 40) || ai.name || "Enquiry", phone: "", email: findEmail(text) || null,
+        address: ai.address || "", jobType: ai.jobType || findJobType(text), status: "New", notes: relevantParts(text, { max: 700 }) || text.replace(/\s*\n\s*/g, " ").slice(0, 300),
+        createdAt: new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Brisbane" }).format(new Date()), source: "text",
+      };
+      const { error: insErr } = await supabaseAdmin.from("leads").upsert(row, { onConflict: "id", ignoreDuplicates: true });
+      if (insErr) return NextResponse.json({ error: insErr.message }, { status: 500 });
+      try { await sendPush(supabaseAdmin, { title: `New enquiry: ${row.name}`, body: row.notes.slice(0, 120), tag: `lead-${row.id}`, url: "/" }); } catch {}
+      return NextResponse.json({ ok: true, matched: false, created: true, leadId: row.id });
+    }
+    if (d === "unsure") await rememberUnsure(supabaseAdmin, { channel: "text", from: rawFrom, name: rawFrom, text, reason: ai?.reason });
   }
   if (!lead) return NextResponse.json({ ok: true, matched: false }); // not a lead: drop it, store nothing
 

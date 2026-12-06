@@ -13,10 +13,12 @@ import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { isJobDetails, parseJobDetails } from "@/lib/hipages";
-import { headerMap, classify, isReply, leadFromEmail, applyClientMessage, matchLead, cleanBody, findPhone, nameKeys } from "@/lib/inboxLeads";
+import { headerMap, classify, isReply, leadFromEmail, leadFromEmailAi, applyClientMessage, matchLead, cleanBody, findPhone, nameKeys } from "@/lib/inboxLeads";
 import { detectDecision, decideQuote, saveDecision } from "@/lib/quoteDecision";
 import { renameClient } from "@/lib/leadName";
 import { loadTemplateWording } from "@/lib/templateWording";
+import { judgeEnquiry, decideEnquiry } from "@/lib/enquiryAi";
+import { rememberUnsure, WORKISH } from "@/lib/unsure";
 import { relevantParts } from "@/lib/relevant";
 import { clientFromQuotes } from "@/lib/leadQuotes";
 import { sendPush, decisionAlert, nudgeUnanswered, nudgeNeedsReply, referralDueAlert, dailyTextsDigest, sundayLabourReminder } from "@/lib/push";
@@ -319,7 +321,17 @@ export async function POST(req) {
         continue;
       }
       if (isReply(e)) continue;
-      const row = leadFromEmail({ display: e.display, address: e.address, subject: e.subject, text: e.text, receivedAt: e.receivedAt });
+      let row = leadFromEmail({ display: e.display, address: e.address, subject: e.subject, text: e.text, receivedAt: e.receivedAt });
+      // A second opinion (lib/enquiryAi.js): a promotion that mentions fencing isn't a lead, and a real request the rules missed is.
+      // Only a stranger's first email that is about work in some way is sent for it.
+      const bodyText = cleanBody(e.text);
+      if (row || (bodyText && bodyText.length <= 3000 && WORKISH.test(`${e.subject || ""} ${bodyText}`))) {
+        const ai = await judgeEnquiry({ channel: "email", from: `${e.display || ""} <${e.address}>`, subject: e.subject, text: bodyText });
+        const d = decideEnquiry(!!row, ai);
+        if (d === "skip") { console.log(`inbox: not a lead (${ai?.verdict}: ${ai?.reason || ""})`); continue; }
+        if (d === "unsure") { await rememberUnsure(supabaseAdmin, { channel: "email", from: e.address, name: e.display, email: String(e.address || "").toLowerCase(), text: `${e.subject ? e.subject + ": " : ""}${bodyText}`, reason: ai?.reason }); continue; }
+        if (d === "make" && !row) row = leadFromEmailAi({ display: e.display, address: e.address, subject: e.subject, text: e.text, receivedAt: e.receivedAt, ai });
+      }
       if (!row) continue;
       if (leads.some((l) => l.id === row.id)) { alreadyHave++; continue; }
       const { error } = await supabaseAdmin.from("leads").upsert(row, { onConflict: "id", ignoreDuplicates: true });

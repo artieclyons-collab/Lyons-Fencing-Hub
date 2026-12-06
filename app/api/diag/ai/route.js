@@ -4,6 +4,8 @@ import { classifyAlternative } from "@/lib/variantDraft";
 import { classifyTriage } from "@/lib/triage";
 import { briefFacts, phrase } from "@/lib/brief";
 import { cleanNotes } from "@/lib/cleanNotes";
+import { judgeEnquiry, decideEnquiry } from "@/lib/enquiryAi";
+import { detectEnquiry } from "@/lib/enquiry";
 
 // A check of the AI helpers on sample messages (and the Monday brief wording on your real data), without saving, sending or alerting anything.
 // Behind the hub password / x-api-key like everything else. Used to confirm the AI behaves after a change.
@@ -36,6 +38,24 @@ export async function POST() {
     "Could you also give us a price for aluminium slat on the front?",
   ];
   out.alternative = await Promise.all(alt.map(async (t) => ({ text: t.slice(0, 60), result: await classifyAlternative({ text: t, candidates: cand }) })));
+  // is it a lead? (the rules, then Claude's second opinion): real requests in different words, and promotions that mention fencing
+  const samples = [
+    ["text", "Hi mate, can you give me a price on putting a new fence along my back boundary? Reedy Creek"],
+    ["text", "hey do you guys do gates? ours is falling apart"],
+    ["text", "Hi, my neighbour recommended you. We need someone to come and look at our side fence, its leaning over after the storm"],
+    ["text", "Hi Artie, we help fencing businesses like yours get 20+ qualified leads a month with Google Ads. Do you have 10 mins this week?"],
+    ["text", "Hi there I noticed your website could rank higher for fencing Gold Coast, we offer SEO packages from $199"],
+    ["text", "Reacted 🙏 to “Hey mate, sorry I fell sick on the weekend”"],
+    ["text", "Thanks mate see you Saturday for the footy"],
+    ["text", "Hi, I am a labourer with 3 years experience, looking for work with a fencing crew"],
+    ["email", "Quote request - back fence Mudgeeraba: Hello, we are looking to replace about 18m of old paling fence with Colorbond. Could you please send through a quote? Regards, Sam"],
+    ["email", "Grow your fencing business: Our agency generates fencing leads for contractors. Reply to book a free audit."],
+  ];
+  out.enquiry = await Promise.all(samples.map(async ([channel, text]) => {
+    const rules = !!detectEnquiry(text).isEnquiry;
+    const ai = await judgeEnquiry({ channel, from: channel === "email" ? "someone@example.com" : "0400000000", subject: "", text });
+    return { text: text.slice(0, 70), rules, ai, decision: decideEnquiry(rules, ai) };
+  }));
   out.cleanNotes = await cleanNotes("twenty six metres of colorbond two metres high take out the old fence one gate and theres a tree at the end that needs to go, back boundary, monument colour");
   if (supabaseAdmin) {
     const [{ data: leads }, { data: quotes }, { data: invoices }] = await Promise.all([supabaseAdmin.from("leads").select("*"), supabaseAdmin.from("quotes").select("*"), supabaseAdmin.from("invoices").select("*")]);
