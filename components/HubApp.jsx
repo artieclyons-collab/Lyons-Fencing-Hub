@@ -1793,6 +1793,8 @@ function Quotes({ leads, quotes, setQuotes, setLeads, invoices, setInvoices, pen
           onSplit={modal.data?.id ? split : null}
           onFinalInvoice={modal.data?.id ? () => openFinalInvoice(modal.data) : null}
           onCreateDeposit={saveAndCreateDeposit}
+          // texting them that the quote's been sent: back to Leads, where the next quote usually starts
+          onTexted={() => { setModal(null); setQueue([]); go?.("leads"); }}
           allQuotes={quotes}
           pickOptions={clientOptions({ leads: leads || [], quotes, invoices })}
           depositInvoice={modal.data?.id ? invoices.find((i) => i.quoteId === modal.data.id && isDepositInvoice(i)) : null}
@@ -1845,7 +1847,7 @@ function FinalInvoiceModal({ quote, suggestedDeposit, onClose, onCreate }) {
   );
 }
 
-function QuoteModal({ pickOptions, initial, settings, materials, onClose, onSave, onSkip, onDelete, onDuplicate, onVariant, leads = [], onSplit, onFinalInvoice, onCreateDeposit, depositInvoice, allQuotes = [], wetDays = null }) {
+function QuoteModal({ pickOptions, initial, settings, materials, onClose, onSave, onSkip, onDelete, onDuplicate, onVariant, leads = [], onSplit, onFinalInvoice, onCreateDeposit, depositInvoice, allQuotes = [], wetDays = null, onTexted }) {
   const [form, setForm] = useState({ clientName: "", clientPhone: "", address: "", suburb: "", jobType: JOB_TYPES[0], status: "Draft", date: today(), items: [], jobLength: "", fenceHeight: "1.8", distanceKm: "", employees: "", labourRateType: LABOUR_RATES[0].id, hours: "", removalLength: "", materialsCost: 0, docNumber: "", depositPercent: "10", notes: "", startDate: "", ...initial });
   const [showCalc, setShowCalc] = useState(false);
   // things that look wrong against what the client said and what you usually charge (warnings only; nothing is changed)
@@ -2392,7 +2394,7 @@ function QuoteModal({ pickOptions, initial, settings, materials, onClose, onSave
       {showPreview && <DocumentPreviewModal type="quote" data={form} onClose={() => setShowPreview(false)} />}
       {splitting && <SplitModal kind="quote" doc={form} number={`LFS${settings?.nextDocNumber || 458}`} onClose={() => setSplitting(false)} onConfirm={(nb) => onSplit(form, nb)} />}
       {showEmail && <EmailModal kind="quote" id={initial.id} title="Email the quote" onClose={() => setShowEmail(false)} onSent={() => setForm((f) => (f.status === "Draft" ? { ...f, status: "Sent" } : f))} onText={String(form.clientPhone || "").replace(/\D/g, "").length >= 8 ? (res) => { setTextNums(res?.docNumbers || []); setShowEmail(false); setTextClient(true); } : null} />}
-      {textClient && <TextClientModal kind="quote" name={form.clientName} phone={form.clientPhone} docNumber={form.docNumber} docNumbers={textNums.length ? textNums : outQuoteNumbers} onClose={() => setTextClient(false)} />}
+      {textClient && <TextClientModal kind="quote" name={form.clientName} phone={form.clientPhone} docNumber={form.docNumber} docNumbers={textNums.length ? textNums : outQuoteNumbers} onClose={() => setTextClient(false)} onOpened={onTexted} />}
     </Modal>
   );
 }
@@ -2816,7 +2818,7 @@ function MaterialModal({ initial, onClose, onSave, onDelete }) {
 }
 
 // ---------- Shopping list (materials needed, per job) ----------
-function ShoppingList({ quotes, invoices = [], go }) {
+function ShoppingList({ quotes, invoices = [], materials = [], go }) {
   const [showFinished, setShowFinished] = useState(false);
   const all = quotes
     .filter((q) => q.status === "Accepted")
@@ -2850,7 +2852,10 @@ function ShoppingList({ quotes, invoices = [], go }) {
       ) : (
         <div className="list">
           {jobs.map((q) => {
-            const breakdown = q.materialsBreakdown || [];
+            // saved with "Calculate materials", otherwise worked out from the quote's own lines (posts, gates, sleepers and fences alike)
+            const saved = q.materialsBreakdown || [];
+            const worked = saved.length ? null : calcFromQuote(sectionsFromQuote(q), materials);
+            const breakdown = saved.length ? saved : worked.items;
             const total = itemsTotal(breakdown);
             return (
               <div className="panel" key={q.id}>
@@ -2860,7 +2865,7 @@ function ShoppingList({ quotes, invoices = [], go }) {
                 </div>
                 {breakdown.length === 0 ? (
                   <p className="calc-note">
-                    No materials breakdown yet — open this quote and use "Calculate materials" to populate a shopping list.{" "}
+                    Nothing on this quote needs materials that I can work out — open it and use "Calculate materials" if it does.{" "}
                     <button type="button" className="btn-ghost small" onClick={() => go("quotes")}>Go to Quotes</button>
                   </p>
                 ) : (
@@ -2869,6 +2874,7 @@ function ShoppingList({ quotes, invoices = [], go }) {
                       <div key={it.id} className="calc-row"><span>{it.desc} × {it.qty}</span><span>{money(Number(it.qty) * Number(it.rate))}</span></div>
                     ))}
                     <div className="calc-row calc-row-total"><span>Job total</span><span>{money(total)}</span></div>
+                    {!saved.length && <p className="calc-note" style={{ margin: "4px 0 0" }}>Worked out from the quote lines. Use "Calculate materials" on the quote to adjust it.</p>}
                   </div>
                 )}
               </div>
@@ -4515,7 +4521,7 @@ export default function HubApp() {
             {tab === "quotes" && <Quotes leads={leads} quotes={quotes} setQuotes={setQuotes} setLeads={setLeads} invoices={invoices} setInvoices={setInvoices} pendingNewFrom={pendingNewFrom} clearPending={() => setPendingNewFrom(null)} pendingOpen={pendingOpen} clearOpen={() => setPendingOpen(null)} settings={docSettings} materials={materials} bumpDocNumber={bumpDocNumber} go={go} />}
             {tab === "invoices" && <Invoices leads={leads} invoices={invoices} setInvoices={setInvoices} expenses={expenses} setExpenses={setExpenses} quotes={quotes} settings={docSettings} bumpDocNumber={bumpDocNumber} pendingOpen={pendingOpen} clearOpen={() => setPendingOpen(null)} />}
             {tab === "materials" && <Materials materials={materials} setMaterials={setMaterials} />}
-            {tab === "shopping" && <ShoppingList quotes={quotes} invoices={invoices} go={go} />}
+            {tab === "shopping" && <ShoppingList quotes={quotes} invoices={invoices} materials={materials} go={go} />}
             {tab === "assistant" && <Assistant leads={leads} quotes={quotes} invoices={invoices} setLeads={setLeads} go={go} />}
             {tab === "finances" && <Finances invoices={invoices} expenses={expenses} setExpenses={setExpenses} quotes={quotes} materials={materials} settings={settings} leads={leads} />}
           </>

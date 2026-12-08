@@ -47,6 +47,8 @@ export async function POST() {
     ["text", "Hi there I noticed your website could rank higher for fencing Gold Coast, we offer SEO packages from $199"],
     ["text", "Reacted 🙏 to “Hey mate, sorry I fell sick on the weekend”"],
     ["text", "Thanks mate see you Saturday for the footy"],
+    ["email", "Good morning, could you please quote to repair the leaning timber fence at 20 Paddington Drive, Nerang (about 20m)? Kind regards, Jordan Beale | Property Manager, TOL Property Services | M 0412 345 678 | O 1300 136 036"],
+    ["text", "Hey mate 4 posts on our fence have gone at 37 Grasslands Crescent Reedy Creek, can you fix them? thanks geoff stott"],
     ["text", "can someone come and price up my back yard? the dogs keep getting out"],
     ["text", "Hi are you able to come take a look at our boundary next week? Need it sorted before the pool guys come"],
     ["text", "Hi, I am a labourer with 3 years experience, looking for work with a fencing crew"],

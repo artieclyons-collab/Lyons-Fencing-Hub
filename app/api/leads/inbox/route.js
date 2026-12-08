@@ -17,7 +17,7 @@ import { headerMap, classify, isReply, leadFromEmail, leadFromEmailAi, applyClie
 import { detectDecision, decideQuote, saveDecision } from "@/lib/quoteDecision";
 import { renameClient } from "@/lib/leadName";
 import { loadTemplateWording } from "@/lib/templateWording";
-import { judgeEnquiry, decideEnquiry } from "@/lib/enquiryAi";
+import { judgeEnquiry, decideEnquiry, fillFromAi } from "@/lib/enquiryAi";
 import { rememberUnsure, WORKISH } from "@/lib/unsure";
 import { relevantParts } from "@/lib/relevant";
 import { clientFromQuotes } from "@/lib/leadQuotes";
@@ -331,6 +331,7 @@ export async function POST(req) {
         if (d === "skip") { console.log(`inbox: not a lead (${ai?.verdict}: ${ai?.reason || ""})`); continue; }
         if (d === "unsure") { await rememberUnsure(supabaseAdmin, { channel: "email", from: e.address, name: e.display, email: String(e.address || "").toLowerCase(), text: `${e.subject ? e.subject + ": " : ""}${bodyText}`, reason: ai?.reason }); continue; }
         if (d === "make" && !row) row = leadFromEmailAi({ display: e.display, address: e.address, subject: e.subject, text: e.text, receivedAt: e.receivedAt, ai });
+        row = fillFromAi(row, ai); // the name / phone / address from the signature that the rules missed
       }
       if (!row) continue;
       if (leads.some((l) => l.id === row.id)) { alreadyHave++; continue; }

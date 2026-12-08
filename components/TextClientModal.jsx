@@ -33,7 +33,7 @@ const presets = ({ kind, name, docNumber, docNumbers = [], total, deposit }) => 
   return [{ label: "Blank", text: `${hi}\n\n` }];
 };
 
-export default function TextClientModal({ kind = "lead", name = "", phone = "", docNumber = "", docNumbers = [], total = "", deposit = false, onClose }) {
+export default function TextClientModal({ kind = "lead", name = "", phone = "", docNumber = "", docNumbers = [], total = "", deposit = false, onClose, onOpened }) {
   const first = firstName(name);
   const options = presets({ kind, name: first, docNumber, docNumbers, total, deposit });
   const [body, setBody] = useState(options[0].text);
@@ -45,6 +45,7 @@ export default function TextClientModal({ kind = "lead", name = "", phone = "", 
   const open = () => {
     setOpened(true);
     window.location.href = smsLink(number, body);
+    onOpened?.(); // e.g. back to the Leads page, ready for the next quote
   };
   const copy = async () => {
     try {

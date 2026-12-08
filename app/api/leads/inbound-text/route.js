@@ -22,7 +22,7 @@ import { sendPush } from "@/lib/push";
 import { noteReferral } from "@/lib/referrals";
 import { loadTemplateWording } from "@/lib/templateWording";
 import { findEmail, hasEmail, shareEmail } from "@/lib/contactEmail";
-import { judgeEnquiry, decideEnquiry, isTapback } from "@/lib/enquiryAi";
+import { judgeEnquiry, decideEnquiry, isTapback, fillFromAi } from "@/lib/enquiryAi";
 import { rememberUnsure, WORKISH } from "@/lib/unsure";
 import { detectBillTo, getBillTo, setBillTo, mentionsOtherHousehold } from "@/lib/billTo";
 import { SYSTEM_CATEGORY, TEXT_IN_ID } from "@/lib/systemRows";
@@ -129,9 +129,11 @@ export async function POST(req) {
   }
   if (!lead && !byName) {
     let enq = detectEnquiry(text);
+    let reading = null;
     // A second opinion (lib/enquiryAi.js): a promotion that mentions fencing is not a lead, and a real request in other words is.
     if (enq.isEnquiry || text.length >= 20) {
       const ai = await judgeEnquiry({ channel: "text", from: rawFrom, text });
+      reading = ai;
       const d = decideEnquiry(!!enq.isEnquiry, ai);
       if (d === "skip") { console.log(`inbound-text: not a lead (${ai?.verdict}: ${ai?.reason || ""})`); return NextResponse.json({ ok: true, matched: false, skipped: ai?.verdict }); }
       if (d === "unsure") { await rememberUnsure(supabaseAdmin, { channel: "text", from: rawFrom, text, reason: ai?.reason }); return NextResponse.json({ ok: true, matched: false, unsure: true }); }
@@ -158,6 +160,8 @@ export async function POST(req) {
       createdAt: new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Brisbane" }).format(new Date()),
       source: "text",
     };
+    // their name ("…thanks, Geoff"), address and so on that the rules missed
+    Object.assign(row, fillFromAi(row, reading));
     const { error: insErr } = await supabaseAdmin.from("leads").upsert(row, { onConflict: "id", ignoreDuplicates: true });
     if (insErr) return NextResponse.json({ error: insErr.message }, { status: 500 });
     console.log(`inbound-text: new lead created from a text (number ending ${from.slice(-3)})`);
