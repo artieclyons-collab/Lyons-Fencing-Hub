@@ -63,7 +63,43 @@ async function noteArrival(usable) {
   }
 }
 
+// What happened to each text, so a missed one can be traced: the time, the last 3 digits (or "a saved contact") and the outcome. Never the message.
+const outcomeOf = (j, status) => {
+  if (status >= 400) return `hub error ${status}`;
+  if (j.unsure) return "not sure: it's on the Board to check";
+  if (j.skipped) return `skipped, read as ${j.skipped}`;
+  if (j.ignored === "reaction") return "a reaction, ignored";
+  if (j.created) return "made a new lead";
+  if (j.matched) return j.applied?.length ? `added to their lead (${j.applied.join(", ")})` : "from a lead, nothing new to add";
+  if (j.client) return "from a client, nothing new to add";
+  return "not read as an enquiry, ignored";
+};
+async function logOutcome(from, outcome) {
+  try {
+    const { data } = await supabaseAdmin.from("expenses").select("description").eq("id", TEXT_IN_ID).maybeSingle();
+    let state = {};
+    try { state = JSON.parse(data?.description || "{}") || {}; } catch { state = {}; }
+    const digits = String(from || "").replace(/\D/g, "");
+    const who = digits.length >= 8 ? `...${digits.slice(-3)}` : "a saved contact";
+    state.log = [{ t: new Date().toISOString(), who, o: outcome }, ...(state.log || [])].slice(0, 25);
+    await supabaseAdmin.from("expenses").upsert({ id: TEXT_IN_ID, category: SYSTEM_CATEGORY, description: JSON.stringify(state), amount: "0", date: new Date().toISOString().slice(0, 10) });
+  } catch (e) {
+    console.log("inbound-text: couldn't log the outcome —", String(e?.message || e).slice(0, 100));
+  }
+}
+
 export async function POST(req) {
+  const copy = req.clone();
+  const res = await handle(req);
+  if (res.status !== 401 && res.status !== 501 && supabaseAdmin) {
+    const sent = await copy.json().catch(() => ({}));
+    const j = await res.clone().json().catch(() => ({}));
+    await logOutcome(sent.from, outcomeOf(j, res.status));
+  }
+  return res;
+}
+
+async function handle(req) {
   if (!process.env.PHONE_AGENT_API_KEY) return NextResponse.json({ error: "Not configured" }, { status: 501 });
   if (!isAuthorized(req)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   if (!supabaseAdmin) return NextResponse.json({ error: "Database not configured" }, { status: 501 });

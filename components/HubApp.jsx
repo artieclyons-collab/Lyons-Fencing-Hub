@@ -919,8 +919,11 @@ function Dashboard({ leads, quotes, invoices, materials, expenses, go, setLeads,
         <p className="calc-note" style={{ margin: 0 }}>
           {textLink.last ? `The last text reached the hub on ${fmtWhen(textLink.last)}.` : "No text from the iPhone Shortcut has reached the hub yet."}
           {textLink.empty && (!textLink.last || textLink.empty > textLink.last) ? ` A text arrived with nothing in it on ${fmtWhen(textLink.empty)} — the Shortcut isn't passing the sender or the message.` : ""}
-          {" "}If a text from a client isn't showing in Leads and this time is older than it, it never left the phone (no signal, or the Shortcut failed there).
+          {" "}If a text isn't in the list below at the time it arrived, your phone never sent it to the hub (the Shortcut didn't run for it).
         </p>
+        {textLink.log.slice(0, 10).map((x) => (
+          <div key={x.t} className="calc-row"><span>{fmtWhen(x.t)} · {x.who}</span><span>{x.o}</span></div>
+        ))}
       </div>
 
       {pushOpen && (

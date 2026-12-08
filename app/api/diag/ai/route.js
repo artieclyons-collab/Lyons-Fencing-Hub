@@ -18,8 +18,15 @@ const cand = [
   { docNumber: "LFS500", items: [{ unit: "m", qty: 36, desc: "Supply and installation of butted paling timber fence at 1.8 metres high", tpl: "Butted paling timber fence installation 1.8m" }], status: "Sent", date: "2026-10-24", jobType: "Timber fencing" },
 ];
 
-export async function POST() {
+export async function POST(req) {
   if (!process.env.ANTHROPIC_API_KEY) return NextResponse.json({ error: "no key" }, { status: 501 });
+  // { text, channel? }: judge just that message (nothing is saved)
+  const asked = await req.json().catch(() => null);
+  if (asked?.text) {
+    const rules = !!detectEnquiry(asked.text).isEnquiry;
+    const ai = await judgeEnquiry({ channel: asked.channel === "email" ? "email" : "text", from: "0400000000", text: asked.text });
+    return NextResponse.json({ rules, ai, decision: decideEnquiry(rules, ai) });
+  }
   const out = {};
   const triage = [
     "Hi Artie, I've just transferred the deposit now, should be there shortly",
