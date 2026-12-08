@@ -19,6 +19,7 @@ import { renameClient } from "@/lib/leadName";
 import { loadTemplateWording } from "@/lib/templateWording";
 import { judgeEnquiry, decideEnquiry, fillFromAi } from "@/lib/enquiryAi";
 import { rememberUnsure, WORKISH } from "@/lib/unsure";
+import { saveReplyDraft } from "@/lib/replyQueue";
 import { relevantParts } from "@/lib/relevant";
 import { clientFromQuotes } from "@/lib/leadQuotes";
 import { sendPush, decisionAlert, nudgeUnanswered, nudgeNeedsReply, referralDueAlert, dailyTextsDigest, sundayLabourReminder } from "@/lib/push";
@@ -339,7 +340,9 @@ export async function POST(req) {
       if (error) throw new Error(error.message);
       leads.push(row);
       created.push(row.name);
-      alerts.push({ title: `New enquiry: ${row.name || "someone"}`, body: `${[row.address, row.jobType].filter(Boolean).join(" · ") || "From an email"}`, tag: `lead-${row.id}`, url: "/?tab=leads" });
+      // a first reply is written and waits on the Board: nothing is sent until you press Send
+      const drafted = await saveReplyDraft(supabaseAdmin, row, { subject: e.subject, messageId: e.messageId });
+      alerts.push({ title: `New enquiry: ${row.name || "someone"}`, body: `${[row.address, row.jobType].filter(Boolean).join(" · ") || "From an email"}${drafted ? ". A reply is ready to check and send." : ""}`, tag: `lead-${row.id}`, url: drafted ? "/" : "/?tab=leads" });
       console.log("inbox: new lead added from an enquiry email");
     }
 

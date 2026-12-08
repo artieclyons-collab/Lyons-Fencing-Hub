@@ -70,6 +70,8 @@ import { applyTemplateWording, applyWordingNow, resetWordingNow, hasSavedWording
 import { quoteFromNotes } from "@/lib/quoteFromNotes";
 import Referrals from "./Referrals";
 import NotSure from "./NotSure";
+import ReplyQueue from "./ReplyQueue";
+import { isDLatchGate, hasLatchLine, upgradeLatch } from "@/lib/latch";
 import { NO_VISIT, NO_VISIT_LINE, VISIT_WANTED } from "@/lib/visitRequest";
 import Assistant from "./Assistant";
 
@@ -825,6 +827,8 @@ function Dashboard({ leads, quotes, invoices, materials, expenses, go, setLeads,
 
       <Referrals leads={leads} quotes={quotes} invoices={invoices} setLeads={setLeads} setExpenses={setExpenses} go={go} />
 
+      <ReplyQueue expenses={expenses} setExpenses={setExpenses} leads={leads} />
+
       <NotSure expenses={expenses} setExpenses={setExpenses} setLeads={setLeads} />
 
       <div className="panel">
@@ -1236,6 +1240,11 @@ function LineItems({ items, setItems, defaultLength, fenceHeight, onInsertTempla
           <button className="icon-btn" onClick={() => remove(it.id)}><X size={14} /></button>
         </div>
         <WordingNote it={it} fenceHeight={fenceHeight} />
+        {isDLatchGate(it) && !hasLatchLine(items) && (
+          <div className="calc-note" style={{ margin: "-2px 0 4px" }}>
+            <button type="button" className="link-btn" onClick={() => setItems((its) => upgradeLatch(its, it.id, uid))}>Upgrade to a LokkLatch Deluxe (adds a line, instead of the D-latch)</button>
+          </div>
+        )}
         </Fragment>
       ))}
       <div className="li-add-row">
