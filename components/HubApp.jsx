@@ -39,7 +39,7 @@ import FinanceBreakdown from "./FinanceBreakdown";
 import { cashDeals } from "@/lib/cashPrice";
 import { buildJobs, totalsOf, buildWeeks, weekLabel, shortDate, addDays, jobsSince, bookedSummary, projectedOf } from "@/lib/finances";
 import { labourLines, isLabourRow } from "@/lib/labourInvoice";
-import { isSystemRow, textLinkStatus } from "@/lib/systemRows";
+import { isSystemRow, textLinkStatus, emailLogOf } from "@/lib/systemRows";
 import { isSupplierRow, supplierInvoices } from "@/lib/supplierInvoice";
 import SupplierInvoices from "./SupplierInvoices";
 import SplitModal from "./SplitModal";
@@ -646,6 +646,7 @@ function Dashboard({ leads, quotes, invoices, materials, expenses, go, setLeads,
   const actual = useMemo(() => totalsOf(moneyJobs), [moneyJobs]);
   const projected = useMemo(() => projectedOf(moneyJobs), [moneyJobs]);
   const textLink = textLinkStatus(expenses);
+  const emailLog = emailLogOf(expenses);
   const fmtWhen = (iso) => new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Brisbane", day: "numeric", month: "short", hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(iso)).replace(",", "").replace(/\s?([ap])m/i, (_, x) => `${x.toLowerCase()}m`);
 
   // ----- hipages leads nobody has replied to: the first text should go out straight away -----
@@ -929,6 +930,19 @@ function Dashboard({ leads, quotes, invoices, materials, expenses, go, setLeads,
           <div key={x.t} className="calc-row"><span>{fmtWhen(x.t)} · {x.who}</span><span>{x.o}</span></div>
         ))}
       </div>
+
+      {emailLog.length > 0 && (
+        <div className="panel">
+          <div className="panel-head"><Mail size={16} /><span>Emails the hub looked at</span></div>
+          <p className="calc-note" style={{ margin: 0 }}>What happened to each recent email that could have been a customer: who it was from, and why it did or didn't become a lead. Newsletters and receipts aren't listed.</p>
+          {emailLog.slice(0, 12).map((x) => (
+            <div key={x.id} className="calc-row" style={{ flexWrap: "wrap", gap: 4 }}>
+              <span style={{ flex: "1 1 220px", minWidth: 0 }}>{fmtWhen(x.r)} · {x.from}<br /><span style={{ color: "var(--text-dim)" }}>{x.subj}</span></span>
+              <span style={{ flex: "1 1 180px" }}>{x.o}</span>
+            </div>
+          ))}
+        </div>
+      )}
 
       {pushOpen && (
         <PushBackModal

@@ -13,7 +13,7 @@ import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { isJobDetails, parseJobDetails } from "@/lib/hipages";
-import { headerMap, classify, isReply, leadFromEmail, leadFromEmailAi, applyClientMessage, matchLead, cleanBody, findPhone, nameKeys } from "@/lib/inboxLeads";
+import { headerMap, classifyWhy, isReply, leadFromEmail, leadFromEmailAi, applyClientMessage, matchLead, cleanBody, findPhone, nameKeys } from "@/lib/inboxLeads";
 import { detectDecision, decideQuote, saveDecision } from "@/lib/quoteDecision";
 import { renameClient } from "@/lib/leadName";
 import { loadTemplateWording } from "@/lib/templateWording";
@@ -30,6 +30,7 @@ import { parseWorkOrder } from "@/lib/workOrder";
 import { applyWorkOrder } from "@/lib/workOrderApply";
 import { mondayBrief } from "@/lib/brief";
 import { attachmentsOf, looksLikeSupplierMail, isSupplierSender, importSupplierMails } from "@/lib/supplierMail";
+import { EMAIL_IN_ID, INBOX_CURSOR_ID } from "@/lib/systemRows";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -78,6 +79,9 @@ async function fetchEmails(since, keep, seenSupplier = new Set()) {
   });
   const found = [];
   const supplierMails = [];
+  const trail = []; // what happened to the emails that were never downloaded (only ones that matter: see below)
+  const idOf = (s) => s.headers["message-id"] || `uid${s.uid}`;
+  const note = (s, o) => trail.push({ id: idOf(s), r: s.receivedAt.toISOString(), from: s.address, subj: String(s.subject || "").slice(0, 80), o });
   await client.connect();
   try {
     const lock = await client.getMailboxLock("INBOX", { readOnly: true });
@@ -101,12 +105,19 @@ async function fetchEmails(since, keep, seenSupplier = new Set()) {
         }
       }
       // Second pass: download in full only the ones that could matter.
+      // (An email that was dropped is written down with the reason when it could be work: a fence-sounding subject, or a person's reply.)
       const candidates = listed
         .filter((s) => s.receivedAt > since)
-        .map((s) => ({ ...s, kind: classify({ address: s.address, subject: s.subject, headers: s.headers, self: process.env.GMAIL_USER }) }))
-        .filter((s) => !looksLikeSupplierMail(s) && !isSupplierSender(s)) // a supplier's email is never a lead
-        .filter((s) => s.kind && (s.kind === "hipages" ? isJobDetails({ from: s.address, subject: s.subject }) : keep(s)))
-        .slice(-MAX_DOWNLOADED);
+        .map((s) => { const c = classifyWhy({ address: s.address, subject: s.subject, headers: s.headers, self: process.env.GMAIL_USER }); return { ...s, kind: c.kind, why: c.why }; })
+        .filter((s) => {
+          if (looksLikeSupplierMail(s) || isSupplierSender(s)) { if (WORKISH.test(s.subject)) note(s, "ignored: it looks like a supplier's invoice or receipt"); return false; } // a supplier's email is never a lead
+          if (!s.kind) { if (WORKISH.test(s.subject)) note(s, `ignored: ${s.why}`); return false; }
+          if (s.kind === "hipages" && !isJobDetails({ from: s.address, subject: s.subject })) return false;
+          if (s.kind !== "hipages" && !keep(s)) { note(s, "ignored: a reply from someone who isn't a lead or client"); return false; }
+          return true;
+        });
+      if (candidates.length > MAX_DOWNLOADED) for (const s of candidates.slice(0, candidates.length - MAX_DOWNLOADED)) note(s, "not read: too many emails came in at once");
+      candidates.splice(0, Math.max(0, candidates.length - MAX_DOWNLOADED));
       // Supplier invoices and receipts (a PDF or photo from Our Town, Bunnings...): downloaded separately, once each.
       const supKey = (s) => s.headers["message-id"] || `uid${s.uid}`;
       const supplierCandidates = listed.filter((s) => s.receivedAt > since && looksLikeSupplierMail(s) && !seenSupplier.has(supKey(s))).slice(-MAX_SUPPLIER_MAILS);
@@ -131,7 +142,8 @@ async function fetchEmails(since, keep, seenSupplier = new Set()) {
         const mail = await simpleParser(msg.source);
         // A forged email that merely claims to be from someone fails these checks in Gmail's own headers.
         const auth = String(mail.headers?.get("authentication-results") || "");
-        if (/\b(dmarc|dkim|spf)=fail\b/i.test(auth)) continue;
+        const failed = auth.match(/\b(dmarc|dkim|spf)=fail\b/i);
+        if (failed) { note(s, `not read: Gmail's ${failed[1].toUpperCase()} check on the sender failed, so it could be forged`); continue; }
         found.push({ ...s, messageId: mail.messageId || `uid${s.uid}`, text: mail.text || "" });
       }
     } finally {
@@ -141,6 +153,7 @@ async function fetchEmails(since, keep, seenSupplier = new Set()) {
     await client.logout().catch(() => {});
   }
   found.supplier = supplierMails;
+  found.trail = trail;
   return found;
 }
 
@@ -181,7 +194,8 @@ export async function POST(req) {
     const { data: srows } = await supabaseAdmin.from("settings").select("*").limit(1);
     const settings = (srows || [])[0] || null;
     const canRemember = !!settings && "inboxCursor" in settings;
-    const cursor = canRemember && settings.inboxCursor ? new Date(settings.inboxCursor) : null;
+    const { data: cursorRow } = await supabaseAdmin.from("expenses").select("description").eq("id", INBOX_CURSOR_ID).maybeSingle();
+    const cursor = canRemember && settings.inboxCursor ? new Date(settings.inboxCursor) : cursorRow?.description ? new Date(cursorRow.description) : null;
     const since = cursor && !Number.isNaN(cursor.getTime()) ? new Date(cursor.getTime() - OVERLAP_MS) : new Date(Date.now() - FIRST_LOOK_DAYS * 24 * 3600 * 1000);
 
     const { data: leadRows, error: leadErr } = await supabaseAdmin.from("leads").select("id,name,phone,email,address,notes");
@@ -223,17 +237,20 @@ export async function POST(req) {
     const alerts = []; // phone alerts to send once the inbox has been read
     let alreadyHave = 0;
     let unreadable = 0;
+    const traced = new Map(); // the outcome for each email that was downloaded (the sender and subject are kept, never the message)
+    const trace = (e, o) => traced.set(e.headers?.["message-id"] || `uid${e.uid}`, { id: e.headers?.["message-id"] || `uid${e.uid}`, r: e.receivedAt.toISOString(), from: e.address, subj: String(e.subject || "").slice(0, 80), o });
 
     for (const e of emails.sort((a, b) => a.receivedAt - b.receivedAt)) {
       if (e.kind === "hipages") {
         const row = parseJobDetails({ subject: e.subject, text: e.text, receivedAt: e.receivedAt, key: e.messageId });
-        if (!row) { unreadable++; console.log("inbox: a hipages job-details email couldn't be read (layout not recognised)"); continue; }
+        if (!row) { unreadable++; trace(e, "a hipages email I couldn't read (layout not recognised)"); console.log("inbox: a hipages job-details email couldn't be read (layout not recognised)"); continue; }
         const dupe = leads.some((l) => l.id === row.id || (tail(row.phone).length === 9 && tail(l.phone) === tail(row.phone)) || (row.email && String(l.email || "").toLowerCase() === row.email));
-        if (dupe) { alreadyHave++; continue; }
+        if (dupe) { alreadyHave++; trace(e, "a hipages lead already in the hub"); continue; }
         const { error } = await supabaseAdmin.from("leads").upsert(row, { onConflict: "id", ignoreDuplicates: true });
         if (error) throw new Error(error.message);
         leads.push(row);
         created.push(row.name);
+        trace(e, "made a new hipages lead");
         alerts.push({ title: `New hipages lead: ${row.name || "someone"}`, body: `${[row.address, row.jobType].filter(Boolean).join(" · ") || "Job details are in"}. Reply now, the first text wins.`, tag: `lead-${row.id}`, url: "/?tab=leads" });
         console.log("inbox: new lead added from a hipages job-details email");
         continue;
@@ -256,6 +273,7 @@ export async function POST(req) {
       // A person's email.
       const lead = matchLead(leads, { address: e.address, text: e.text, display: isReply(e) ? e.display : "" });
       if (lead) {
+        trace(e, `matched ${lead.name || "a lead"} (existing lead), nothing new to add`);
         // Each email is acted on ONCE. (The reader looks back a few days on every run, so without this an email that changes the address would
         // be re-applied each time, and two emails with different addresses would swap the address back and forth.)
         const msgId = String(e.messageId || `${lead.id}-${e.receivedAt?.getTime?.() || ""}-${String(e.text || "").slice(0, 30)}`);
@@ -304,6 +322,7 @@ export async function POST(req) {
         Object.assign(lead, patch);
         if (!seenSet.has(msgId)) { seenSet.add(msgId); seenList.push(msgId); seenChanged = true; } // acted on: not again
         updated.push(`${lead.name} (${applied.join(", ")})`);
+        trace(e, `added to ${lead.name || "their"} lead (${applied.join(", ")})`);
         if (applied.includes("site visit wanted")) alerts.push({ title: `Wants a visit: ${lead.name}`, body: "Asked you to come and look. It's on the Visit planner.", tag: `visit-${lead.id}`, url: "/?tab=visits" });
         console.log(`inbox: lead updated from an email (${applied.join(", ")})`);
         continue;
@@ -313,7 +332,7 @@ export async function POST(req) {
       if (client) {
         const rel = relevantParts(cleanBody(e.text), { max: 320 });
         const id = `eml${String(client.phone || e.address).replace(/\D/g, "").slice(-9) || String(e.address).replace(/[^a-z0-9]/gi, "").slice(0, 24).toLowerCase()}`;
-        if (!rel || leads.some((l) => l.id === id)) continue;
+        if (!rel || leads.some((l) => l.id === id)) { trace(e, "from a client with a quote, nothing new to keep"); continue; }
         const row = { id, name: client.name || e.display || "Client", phone: client.phone || "", email: client.email || String(e.address).toLowerCase(), address: client.address || "", jobType: client.jobType || "Other", status: client.status, notes: `Text ${new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Brisbane", day: "numeric", month: "short" }).format(e.receivedAt)} (email): ${rel.replace(/\s*\n\s*/g, " ")}`, createdAt: new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Brisbane" }).format(e.receivedAt), source: "email" };
         const { error } = await supabaseAdmin.from("leads").upsert(row, { onConflict: "id", ignoreDuplicates: true });
         if (error) throw new Error(error.message);
@@ -321,7 +340,7 @@ export async function POST(req) {
         updated.push(`${row.name} (client's email kept)`);
         continue;
       }
-      if (isReply(e)) continue;
+      if (isReply(e)) { trace(e, "a reply in an earlier conversation, not a new enquiry"); continue; }
       let row = leadFromEmail({ display: e.display, address: e.address, subject: e.subject, text: e.text, receivedAt: e.receivedAt });
       // A second opinion (lib/enquiryAi.js): a promotion that mentions fencing isn't a lead, and a real request the rules missed is.
       // Only a stranger's first email that is about work in some way is sent for it.
@@ -329,17 +348,18 @@ export async function POST(req) {
       if (row || (bodyText && bodyText.length <= 3000 && WORKISH.test(`${e.subject || ""} ${bodyText}`))) {
         const ai = await judgeEnquiry({ channel: "email", from: `${e.display || ""} <${e.address}>`, subject: e.subject, text: bodyText });
         const d = decideEnquiry(!!row, ai);
-        if (d === "skip") { console.log(`inbox: not a lead (${ai?.verdict}: ${ai?.reason || ""})`); continue; }
-        if (d === "unsure") { await rememberUnsure(supabaseAdmin, { channel: "email", from: e.address, name: e.display, email: String(e.address || "").toLowerCase(), text: `${e.subject ? e.subject + ": " : ""}${bodyText}`, reason: ai?.reason }); continue; }
+        if (d === "skip") { trace(e, `skipped: read as ${ai?.verdict}${ai?.reason ? ` (${ai.reason})` : ""}`); console.log(`inbox: not a lead (${ai?.verdict}: ${ai?.reason || ""})`); continue; }
+        if (d === "unsure") { trace(e, "not sure: it's on the Board to check"); await rememberUnsure(supabaseAdmin, { channel: "email", from: e.address, name: e.display, email: String(e.address || "").toLowerCase(), text: `${e.subject ? e.subject + ": " : ""}${bodyText}`, reason: ai?.reason }); continue; }
         if (d === "make" && !row) row = leadFromEmailAi({ display: e.display, address: e.address, subject: e.subject, text: e.text, receivedAt: e.receivedAt, ai });
         row = fillFromAi(row, ai); // the name / phone / address from the signature that the rules missed
       }
-      if (!row) continue;
-      if (leads.some((l) => l.id === row.id)) { alreadyHave++; continue; }
+      if (!row) { trace(e, "not read as an enquiry"); continue; }
+      if (leads.some((l) => l.id === row.id)) { alreadyHave++; trace(e, "already a lead in the hub"); continue; }
       const { error } = await supabaseAdmin.from("leads").upsert(row, { onConflict: "id", ignoreDuplicates: true });
       if (error) throw new Error(error.message);
       leads.push(row);
       created.push(row.name);
+      trace(e, "made a new lead");
       // a first reply is written and waits on the Board: nothing is sent until you press Send
       const drafted = await saveReplyDraft(supabaseAdmin, row, { subject: e.subject, messageId: e.messageId });
       alerts.push({ title: `New enquiry: ${row.name || "someone"}`, body: `${[row.address, row.jobType].filter(Boolean).join(" · ") || "From an email"}${drafted ? ". A reply is ready to check and send." : ""}`, tag: `lead-${row.id}`, url: drafted ? "/" : "/?tab=leads" });
@@ -365,6 +385,20 @@ export async function POST(req) {
     if (seenChanged) await supabaseAdmin.from("expenses").upsert({ id: SEEN_ID, category: "System", description: JSON.stringify(seenList.slice(-300)), amount: "0", date: new Date().toISOString().slice(0, 10) });
     if (canRemember) {
       await supabaseAdmin.from("settings").update({ inboxCursor: startedAt.toISOString() }).eq("id", settings.id);
+    } else {
+      await supabaseAdmin.from("expenses").upsert({ id: INBOX_CURSOR_ID, category: "System", description: startedAt.toISOString(), amount: "0", date: startedAt.toISOString().slice(0, 10) });
+    }
+    // the email log: newest 60 emails, each kept once (a later outcome for the same email replaces the earlier one)
+    try {
+      const { data: logRow } = await supabaseAdmin.from("expenses").select("description").eq("id", EMAIL_IN_ID).maybeSingle();
+      let old = [];
+      try { old = JSON.parse(logRow?.description || "[]") || []; } catch { old = []; }
+      const byId = new Map(old.map((x) => [x.id, x]));
+      for (const x of [...(emails.trail || []), ...traced.values()]) byId.set(x.id, x);
+      const merged = [...byId.values()].sort((a, b) => String(b.r).localeCompare(String(a.r))).slice(0, 60);
+      await supabaseAdmin.from("expenses").upsert({ id: EMAIL_IN_ID, category: "System", description: JSON.stringify(merged), amount: "0", date: startedAt.toISOString().slice(0, 10) });
+    } catch (e) {
+      console.log("inbox: couldn't write the email log —", String(e?.message || e).slice(0, 100));
     }
     // phone alerts (no-ops until the VAPID keys are set): the new ones straight away, then reminders for hipages leads nobody has replied to
     let alerted = 0;
