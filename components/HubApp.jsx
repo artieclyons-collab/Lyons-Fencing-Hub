@@ -2467,7 +2467,7 @@ function Invoices({ leads, invoices, setInvoices, expenses, setExpenses, quotes,
           <button className="btn-ghost" onClick={() => setMatching(true)} title="Add your bank transactions and tick off the invoices that have been paid">
             <Check size={15} /> Match payments
           </button>
-          <button className="btn-ghost" onClick={() => setShowLabour(true)} title="Make the invoice your labourer sends you for his days and hours">
+          <button className="btn-ghost" onClick={() => setShowLabour(true)} title="Make the invoice a labourer sends you for their days and hours">
             <Hammer size={15} /> Labourer invoice
           </button>
           <button className="btn-primary" onClick={() => setModal({ mode: "new", data: { items: [], status: "Unpaid", docNumber: previewNumber() } })}>

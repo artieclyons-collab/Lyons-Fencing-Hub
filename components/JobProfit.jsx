@@ -1,5 +1,5 @@
 "use client";
-// Finances panel: the estimated profit on each job (price, less the materials, less Usher's labour), with the margin, plus the average margin by
+// Finances panel: the estimated profit on each job (price, less the materials, less the labour), with the margin, plus the average margin by
 // job type. The working is in lib/jobProfit.js.
 import { useEffect, useMemo, useState } from "react";
 import { PiggyBank } from "lucide-react";
@@ -47,7 +47,7 @@ export default function JobProfit({ jobs = [], settings, expenses = [], setExpen
         {totals.count} {totals.count === 1 ? "job" : "jobs"} with materials: <strong>{signed(totals.profit)} profit</strong> ({pct(totals.margin)}) on {money(totals.price)} of work, after {money(totals.materials)} materials, {money(totals.labour)} labour, {money(totals.fuel)} fuel and {money(totals.tip)} tip fees.
       </p>
       {totals.skipped > 0 && <p className="calc-note" style={{ margin: "0 0 4px" }}>{totals.skipped} {totals.skipped === 1 ? "job has" : "jobs have"} no materials figure yet, so {totals.skipped === 1 ? "it's" : "they're"} left out of these totals (open the quote and use Calculate materials, or add the supplier invoice).</p>}
-      <p className="calc-note" style={{ margin: 0 }}>Ex GST. Price less the calculated materials (or the real supplier invoices once added), Usher's invoices, and each quote's fuel and tip fee estimates. Your own time isn't taken off. Fuel is the quote's driving distance (worked out from the address when the quote has none) at your fuel price and consumption. Where Usher hasn't invoiced a job yet, the quote's own labour figure stands in and is marked "est.".</p>
+      <p className="calc-note" style={{ margin: 0 }}>Ex GST. Price less the calculated materials (or the real supplier invoices once added), your labourers' invoices, and each quote's fuel and tip fee estimates. Your own time isn't taken off. Fuel is the quote's driving distance (worked out from the address when the quote has none) at your fuel price and consumption. Where Usher hasn't invoiced a job yet, the quote's own labour figure stands in and is marked "est.".</p>
 
       {types.length > 1 && (
         <div style={{ marginTop: 12 }}>
