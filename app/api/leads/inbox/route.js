@@ -13,7 +13,7 @@ import { ImapFlow } from "imapflow";
 import { simpleParser } from "mailparser";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { isJobDetails, parseJobDetails } from "@/lib/hipages";
-import { headerMap, classifyWhy, isReply, leadFromEmail, leadFromEmailAi, applyClientMessage, matchLead, cleanBody, findPhone, nameKeys } from "@/lib/inboxLeads";
+import { headerMap, classifyWhy, isReply, isPlainForward, leadFromEmail, leadFromEmailAi, applyClientMessage, matchLead, cleanBody, findPhone, nameKeys } from "@/lib/inboxLeads";
 import { detectDecision, decideQuote, saveDecision } from "@/lib/quoteDecision";
 import { renameClient } from "@/lib/leadName";
 import { loadTemplateWording } from "@/lib/templateWording";
@@ -68,7 +68,7 @@ let lastRun = 0;
 
 // New emails worth acting on -> [{ kind: "hipages"|"client", messageId, receivedAt, subject, text, display, address, headers }]
 // `keep(summary)` decides, from the envelope and headers alone, which ones are downloaded in full.
-async function fetchEmails(since, keep, seenSupplier = new Set()) {
+async function fetchEmails(since, keep, seenSupplier = new Set(), isKnown = () => true) {
   const client = new ImapFlow({
     host: process.env.IMAP_HOST || "imap.gmail.com",
     port: Number(process.env.IMAP_PORT) || 993,
@@ -143,8 +143,10 @@ async function fetchEmails(since, keep, seenSupplier = new Set()) {
         // A forged email that merely claims to be from someone fails these checks in Gmail's own headers.
         const auth = String(mail.headers?.get("authentication-results") || "");
         const failed = auth.match(/\b(dmarc|dkim|spf)=fail\b/i);
-        if (failed) { note(s, `not read: Gmail's ${failed[1].toUpperCase()} check on the sender failed, so it could be forged`); continue; }
-        found.push({ ...s, messageId: mail.messageId || `uid${s.uid}`, text: mail.text || "" });
+        // A forged email could change a lead or accept a quote, so a failed check drops anything from (or about) someone the hub knows.
+        // A stranger's first enquiry is only ever a new lead for you to look at, so it's kept and flagged rather than lost.
+        if (failed && (isReply(s) || isKnown(s))) { note(s, `not read: Gmail's ${failed[1].toUpperCase()} check on the sender failed, so it could be forged`); continue; }
+        found.push({ ...s, messageId: mail.messageId || `uid${s.uid}`, text: mail.text || "", unverified: failed ? failed[1].toUpperCase() : "" });
       }
     } finally {
       lock.release();
@@ -219,7 +221,8 @@ export async function POST(req) {
     const { data: supSeenRow } = await supabaseAdmin.from("expenses").select("description").eq("id", SUP_SEEN_ID).maybeSingle();
     let supSeenList = [];
     try { supSeenList = JSON.parse(supSeenRow?.description || "[]") || []; } catch { supSeenList = []; }
-    const emails = await fetchEmails(since, (s) => !isReply(s) || knownEmails.has(boxOf(s.address)) || nameKeys(s.display).some((k) => knownNames.has(k)) || /lyons fencing/i.test(s.subject), new Set(supSeenList));
+    const isKnown = (s) => knownEmails.has(boxOf(s.address)) || nameKeys(s.display).some((k) => knownNames.has(k));
+    const emails = await fetchEmails(since, (s) => !isReply(s) || isPlainForward(s) || isKnown(s) || /lyons fencing/i.test(s.subject), new Set(supSeenList), isKnown);
     let quotesCache = null; // loaded only if an email sounds like an acceptance or a decline
     const loadQuotes = async () => {
       if (!quotesCache) quotesCache = (await supabaseAdmin.from("quotes").select("id,docNumber,clientName,clientPhone,clientEmail,address,suburb,jobType,status,date")).data || [];
@@ -271,7 +274,7 @@ export async function POST(req) {
       }
 
       // A person's email.
-      const lead = matchLead(leads, { address: e.address, text: e.text, display: isReply(e) ? e.display : "" });
+      const lead = e.unverified ? null : matchLead(leads, { address: e.address, text: e.text, display: isReply(e) ? e.display : "" });
       if (lead) {
         trace(e, `matched ${lead.name || "a lead"} (existing lead), nothing new to add`);
         // Each email is acted on ONCE. (The reader looks back a few days on every run, so without this an email that changes the address would
@@ -328,7 +331,7 @@ export async function POST(req) {
         continue;
       }
       // An email from a client who has a quote but no lead is that client: keep what matters, on a lead under their own name.
-      const client = clientFromQuotes(await loadQuotes(), { phone: findPhone(cleanBody(e.text)), email: e.address });
+      const client = e.unverified ? null : clientFromQuotes(await loadQuotes(), { phone: findPhone(cleanBody(e.text)), email: e.address });
       if (client) {
         const rel = relevantParts(cleanBody(e.text), { max: 320 });
         const id = `eml${String(client.phone || e.address).replace(/\D/g, "").slice(-9) || String(e.address).replace(/[^a-z0-9]/gi, "").slice(0, 24).toLowerCase()}`;
@@ -340,7 +343,14 @@ export async function POST(req) {
         updated.push(`${row.name} (client's email kept)`);
         continue;
       }
-      if (isReply(e)) { trace(e, "a reply in an earlier conversation, not a new enquiry"); continue; }
+      if (isReply(e)) {
+        if (isPlainForward(e)) {
+          // someone passing an enquiry on: it can't be turned into a lead reliably (the forwarded part is cut off), so it goes where you'll see it
+          await rememberUnsure(supabaseAdmin, { channel: "email", from: e.address, name: e.display, email: String(e.address || "").toLowerCase(), text: `${e.subject ? e.subject + ": " : ""}${String(e.text || "")}`, reason: "a forwarded email" });
+          trace(e, "a forwarded email: it's on the Board to check");
+        } else trace(e, "a reply in an earlier conversation, not a new enquiry");
+        continue;
+      }
       let row = leadFromEmail({ display: e.display, address: e.address, subject: e.subject, text: e.text, receivedAt: e.receivedAt });
       // A second opinion (lib/enquiryAi.js): a promotion that mentions fencing isn't a lead, and a real request the rules missed is.
       // Only a stranger's first email that is about work in some way is sent for it.
@@ -359,10 +369,10 @@ export async function POST(req) {
       if (error) throw new Error(error.message);
       leads.push(row);
       created.push(row.name);
-      trace(e, "made a new lead");
+      trace(e, e.unverified ? `made a new lead, but Gmail's ${e.unverified} check on the sender failed, so check it's genuine` : "made a new lead");
       // a first reply is written and waits on the Board: nothing is sent until you press Send
-      const drafted = await saveReplyDraft(supabaseAdmin, row, { subject: e.subject, messageId: e.messageId });
-      alerts.push({ title: `New enquiry: ${row.name || "someone"}`, body: `${[row.address, row.jobType].filter(Boolean).join(" · ") || "From an email"}${drafted ? ". A reply is ready to check and send." : ""}`, tag: `lead-${row.id}`, url: drafted ? "/" : "/?tab=leads" });
+      const drafted = await saveReplyDraft(supabaseAdmin, row, { subject: e.subject, messageId: e.messageId, hasPhotos: (e.attachments || []).some((a) => /^image\//i.test(a.type)) });
+      alerts.push({ title: `New enquiry: ${row.name || "someone"}`, body: `${[row.address, row.jobType].filter(Boolean).join(" · ") || "From an email"}${drafted ? ". A reply is ready to check and send." : ""}${e.unverified ? " Gmail couldn't verify who sent it, so check it's genuine." : ""}`, tag: `lead-${row.id}`, url: drafted ? "/" : "/?tab=leads" });
       console.log("inbox: new lead added from an enquiry email");
     }
 
