@@ -29,6 +29,7 @@ import { SYSTEM_CATEGORY, TEXT_IN_ID } from "@/lib/systemRows";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 60; // the AI steps can take a while; a run cut off at the default limit left no trace in the log
 
 function isAuthorized(req) {
   const expected = process.env.PHONE_AGENT_API_KEY;
@@ -90,7 +91,16 @@ async function logOutcome(from, outcome) {
 
 export async function POST(req) {
   const copy = req.clone();
-  const res = await handle(req);
+  let res;
+  try {
+    res = await handle(req);
+  } catch (e) {
+    // An error nobody caught used to leave no entry at all, so a text that crashed looked like one the phone never sent.
+    const sent = await copy.json().catch(() => ({}));
+    console.log("inbound-text: crashed —", String(e?.message || e).slice(0, 200));
+    if (supabaseAdmin) await logOutcome(sent.from, `hub crashed: ${String(e?.message || e).slice(0, 60)}`);
+    return NextResponse.json({ error: "Something went wrong" }, { status: 500 });
+  }
   if (res.status !== 401 && res.status !== 501 && supabaseAdmin) {
     const sent = await copy.json().catch(() => ({}));
     const j = await res.clone().json().catch(() => ({}));
