@@ -10,6 +10,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { parseAvailability, parseNotesAvailability, withAvailability, detectCancellation } from "@/lib/availability";
 import { detectEnquiry, localPhone, extractAddress, findJobType } from "@/lib/enquiry";
 import { detectDecision, decideQuote, saveDecision } from "@/lib/quoteDecision";
+import { removeIfWentElsewhere } from "@/lib/lostLead";
 import { decisionAlert } from "@/lib/push";
 import { draftAlternativeQuote } from "@/lib/variantDraft";
 import { triageMessage } from "@/lib/triage";
@@ -70,6 +71,7 @@ const outcomeOf = (j, status) => {
   if (j.unsure) return "not sure: it's on the Board to check";
   if (j.skipped) return `skipped, read as ${j.skipped}`;
   if (j.ignored === "reaction") return "a reaction, ignored";
+  if (j.removed) return "removed their lead: they've gone elsewhere";
   if (j.created) return "made a new lead";
   if (j.matched) return j.applied?.length ? `added to their lead (${j.applied.join(", ")})` : "from a lead, nothing new to add";
   if (j.client) return "from a client, nothing new to add";
@@ -276,6 +278,7 @@ async function handle(req) {
 
   // "Yep go ahead" / "we've gone with someone else": moves their one sent quote to Accepted / Declined (see lib/quoteDecision.js).
   let decided = false;
+  if (detectDecision(text) === "decline" && (await removeIfWentElsewhere(supabaseAdmin, lead, text))) return NextResponse.json({ ok: true, matched: true, removed: true });
   if (detectDecision(text)) {
     const { data: quoteRows } = await supabaseAdmin.from("quotes").select("id,docNumber,clientName,clientPhone,clientEmail,status");
     const dec = decideQuote({ lead, quotes: quoteRows || [], text, via: "text" });

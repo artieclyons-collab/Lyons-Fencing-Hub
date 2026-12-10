@@ -15,6 +15,7 @@ import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { isJobDetails, parseJobDetails } from "@/lib/hipages";
 import { headerMap, classifyWhy, isReply, isPlainForward, leadFromEmail, leadFromEmailAi, applyClientMessage, matchLead, cleanBody, findPhone, nameKeys } from "@/lib/inboxLeads";
 import { detectDecision, decideQuote, saveDecision } from "@/lib/quoteDecision";
+import { removeIfWentElsewhere } from "@/lib/lostLead";
 import { renameClient } from "@/lib/leadName";
 import { loadTemplateWording } from "@/lib/templateWording";
 import { judgeEnquiry, decideEnquiry, fillFromAi } from "@/lib/enquiryAi";
@@ -284,6 +285,13 @@ export async function POST(req) {
         // "Yep go ahead" / "we've gone with someone else": moves their one sent quote to Accepted / Declined.
         let dec = null;
         const fresh = cleanBody(e.text);
+        if (detectDecision(fresh) === "decline" && (await removeIfWentElsewhere(supabaseAdmin, lead, fresh))) {
+          seenSet.add(msgId); seenList.push(msgId); seenChanged = true;
+          const ix = leads.findIndex((l) => l.id === lead.id);
+          if (ix >= 0) leads.splice(ix, 1);
+          trace(e, `removed ${lead.name || "the lead"}: they've gone elsewhere`);
+          continue;
+        }
         if (detectDecision(fresh)) {
           dec = decideQuote({ lead, quotes: await loadQuotes(), text: fresh, via: "email", now: e.receivedAt });
           if (dec && (dec.ambiguous || !(await saveDecision(supabaseAdmin, dec)))) dec = null;
