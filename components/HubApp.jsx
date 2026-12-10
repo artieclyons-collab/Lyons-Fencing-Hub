@@ -921,6 +921,17 @@ function Dashboard({ leads, quotes, invoices, materials, expenses, go, setLeads,
 
       <div className="panel">
         <div className="panel-head"><Smartphone size={16} /><span>Texts from your phone</span></div>
+        {(() => {
+          // Quiet for hours in the middle of a working day usually means the phone's Shortcut has stopped, not that nobody has texted.
+          const hrs = textLink.last ? (Date.now() - new Date(textLink.last).getTime()) / 3600000 : 0;
+          const hour = Number(new Intl.DateTimeFormat("en-AU", { timeZone: "Australia/Brisbane", hour: "numeric", hour12: false }).format(new Date())) % 24;
+          if (!textLink.last || hrs < 6 || hour < 8 || hour >= 20) return null;
+          return (
+            <p className="calc-note" style={{ margin: "0 0 8px", color: "var(--warn, #b45309)", fontWeight: 600 }}>
+              No text has reached the hub for {Math.round(hrs)} hours. If clients have been texting you, the iPhone Shortcut has probably stopped: open Shortcuts → Automation, make sure the Message automation is still on, then ask someone to text you to test it.
+            </p>
+          );
+        })()}
         <p className="calc-note" style={{ margin: 0 }}>
           {textLink.last ? `The last text reached the hub on ${fmtWhen(textLink.last)}.` : "No text from the iPhone Shortcut has reached the hub yet."}
           {textLink.empty && (!textLink.last || textLink.empty > textLink.last) ? ` A text arrived with nothing in it on ${fmtWhen(textLink.empty)} — the Shortcut isn't passing the sender or the message.` : ""}
