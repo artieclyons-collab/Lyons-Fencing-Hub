@@ -149,6 +149,17 @@ function Modal({ title, onClose, children }) {
   );
 }
 
+// The same look as Field for a section with its own buttons. It must NOT be a <label>: a click anywhere on a label presses the first button
+// inside it, which opened the file picker (or removed a line) when you clicked on blank space in a quote.
+function FieldGroup({ label, children }) {
+  return (
+    <div className="field">
+      <span>{label}</span>
+      {children}
+    </div>
+  );
+}
+
 function Field({ label, children }) {
   return (
     <label className="field">
@@ -2243,12 +2254,12 @@ function QuoteModal({ pickOptions, initial, settings, materials, onClose, onSave
         </div>
       )}
 
-      <Field label="Line items">
+      <FieldGroup label="Line items">
         <p className="calc-note">This is what the client sees and pays — "Insert job template" below uses your job length and fence height automatically.</p>
         <QuotePhoto hasLines={form.items.length > 0} onApply={applyPhotoNotes} />
         {photoMsg && <p className="calc-note" style={{ margin: "0 0 8px" }}>{photoMsg}</p>}
         <LineItems items={form.items} setItems={setItems} defaultLength={form.jobLength} fenceHeight={form.fenceHeight} onInsertTemplate={handleTemplateInserted} />
-      </Field>
+      </FieldGroup>
 
       <div className="panel job-cost-panel">
         <div className="panel-head"><Wallet size={16} /><span>Your costs (not shown to client)</span></div>
@@ -2323,7 +2334,7 @@ function QuoteModal({ pickOptions, initial, settings, materials, onClose, onSave
         )}
       </div>
 
-      <Field label="Notes">
+      <FieldGroup label="Notes">
         <div className="calc-trigger-row">
           <button type="button" className="btn-primary small" onClick={() => {
             const suggested = suggestedNotes(form.jobType, form.jobLength, form.items);
@@ -2351,7 +2362,7 @@ function QuoteModal({ pickOptions, initial, settings, materials, onClose, onSave
           </label>
         )}
         <textarea rows={4} value={form.notes || ""} onChange={(e) => set("notes", e.target.value)} placeholder="Job-specific notes — tap a snippet above or type your own" />
-      </Field>
+      </FieldGroup>
 
       {/* The terms and conditions on the quote PDF: the standard ones unless you change them for this quote */}
       <details style={{ marginBottom: 14 }} open={!!String(form.terms || "").trim()}>
@@ -2618,16 +2629,16 @@ function InvoiceModal({ pickOptions, initial, onClose, onSave, onDelete, onMarkP
           {INVOICE_STATUSES.filter((s) => s !== "Overdue").map((s) => <option key={s}>{s}</option>)}
         </select>
       </Field>
-      <Field label="Line items"><LineItems items={form.items} setItems={setItems} /></Field>
+      <FieldGroup label="Line items"><LineItems items={form.items} setItems={setItems} /></FieldGroup>
 
-      <Field label="Notes">
+      <FieldGroup label="Notes">
         <div className="calc-trigger-row">
           {NOTE_SNIPPETS.map((s) => (
             <button type="button" key={s} className="btn-ghost small" onClick={() => addNote(s)}>+ {s.split(":")[0].slice(0, 22)}…</button>
           ))}
         </div>
         <textarea rows={3} value={form.notes || ""} onChange={(e) => set("notes", e.target.value)} placeholder="Job-specific notes for this invoice" />
-      </Field>
+      </FieldGroup>
 
       <div className="modal-actions">
         {onDelete && <button className="btn-danger" onClick={onDelete}><Trash2 size={15} /> Delete</button>}
