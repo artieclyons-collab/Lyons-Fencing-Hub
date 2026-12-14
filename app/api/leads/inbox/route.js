@@ -21,6 +21,7 @@ import { loadTemplateWording } from "@/lib/templateWording";
 import { judgeEnquiry, decideEnquiry, fillFromAi } from "@/lib/enquiryAi";
 import { rememberUnsure, WORKISH } from "@/lib/unsure";
 import { saveReplyDraft } from "@/lib/replyQueue";
+import { leadFromWebsiteForm } from "@/lib/websiteForm";
 import { relevantParts } from "@/lib/relevant";
 import { clientFromQuotes } from "@/lib/leadQuotes";
 import { sendPush, decisionAlert, nudgeUnanswered, nudgeNeedsReply, referralDueAlert, dailyTextsDigest, sundayLabourReminder } from "@/lib/push";
@@ -245,6 +246,21 @@ export async function POST(req) {
     const trace = (e, o) => traced.set(e.headers?.["message-id"] || `uid${e.uid}`, { id: e.headers?.["message-id"] || `uid${e.uid}`, r: e.receivedAt.toISOString(), from: e.address, subj: String(e.subject || "").slice(0, 80), o });
 
     for (const e of emails.sort((a, b) => a.receivedAt - b.receivedAt)) {
+      // A quote request from the website's form: a lead with a first text waiting on the Board (you send it yourself)
+      if (e.kind === "website") {
+        const row = leadFromWebsiteForm({ text: e.text, receivedAt: e.receivedAt });
+        if (!row) { unreadable++; trace(e, "a website quote request I couldn't read (layout not recognised)"); continue; }
+        if (row.pitch) { trace(e, "a sales pitch sent through your website form"); continue; }
+        if (leads.some((l) => l.id === row.id || (tail(row.phone).length === 9 && tail(l.phone) === tail(row.phone)) || (row.email && String(l.email || "").toLowerCase() === row.email))) { alreadyHave++; trace(e, "a website enquiry from someone already in the hub"); continue; }
+        const { error } = await supabaseAdmin.from("leads").upsert(row, { onConflict: "id", ignoreDuplicates: true });
+        if (error) throw new Error(error.message);
+        leads.push(row);
+        created.push(row.name);
+        trace(e, "made a new lead from your website form");
+        alerts.push({ title: `New website enquiry: ${row.name}`, body: `${[row.address, row.jobType].filter(Boolean).join(" · ") || "Quote request"}. A text is written and ready to send.`, tag: `lead-${row.id}`, url: "/" });
+        continue;
+      }
+
       if (e.kind === "hipages") {
         const row = parseJobDetails({ subject: e.subject, text: e.text, receivedAt: e.receivedAt, key: e.messageId });
         if (!row) { unreadable++; trace(e, "a hipages email I couldn't read (layout not recognised)"); console.log("inbox: a hipages job-details email couldn't be read (layout not recognised)"); continue; }

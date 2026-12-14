@@ -6,7 +6,7 @@ import { Target } from "lucide-react";
 import { money } from "@/lib/logic";
 import { leadSourceStats, leadCosts, LEAD_COST_ID } from "@/lib/jobChecks";
 
-const NAMES = { hipages: "hipages", text: "Text", email: "Email", other: "Other / not recorded" };
+const NAMES = { hipages: "hipages", website: "Website", text: "Text", email: "Email", other: "Other / not recorded" };
 
 export default function LeadSources({ leads = [], quotes = [], expenses = [], setExpenses }) {
   const costs = useMemo(() => leadCosts(expenses), [expenses]);

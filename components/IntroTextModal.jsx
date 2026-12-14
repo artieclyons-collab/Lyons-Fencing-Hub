@@ -50,7 +50,7 @@ export default function IntroTextModal({ lead, onClose, onSent }) {
           <button className="icon-btn" onClick={onClose}><X size={18} /></button>
         </div>
         <div className="modal-body">
-          <p className="calc-note">{lead.source === "hipages" ? "A hipages lead" : "A new lead"} · {lead.phone}{lead.address ? ` · ${lead.address}` : ""}</p>
+          <p className="calc-note">{lead.source === "hipages" ? "A hipages lead" : lead.source === "website" ? "A website enquiry" : "A new lead"} · {lead.phone}{lead.address ? ` · ${lead.address}` : ""}</p>
           <label className="field">
             <span>The job</span>
             <select value={job} onChange={(e) => pickJob(e.target.value)}>

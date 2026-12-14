@@ -70,7 +70,7 @@ export default function TextsToSend({ quotes, invoices, leads, setQuotes, setInv
         <button className="link-btn" style={{ marginLeft: "auto" }} onClick={() => setEditing(true)}><Pencil size={12} /> Edit wording</button>
       </div>
       <p className="calc-note" style={{ marginBottom: 10 }}>
-        New hipages leads (a first text, written for you to check and edit), start dates for booked jobs (and if one moves), quote follow-ups ({FOLLOW_UP_DAYS} days after sending) and invoice chasers ({CHASE_DAYS} days after issuing). Tap to open the text in Messages from your own number, then check it and send.
+        New hipages and website leads (a first text, written for you to check and edit), start dates for booked jobs (and if one moves), quote follow-ups ({FOLLOW_UP_DAYS} days after sending) and invoice chasers ({CHASE_DAYS} days after issuing). Tap to open the text in Messages from your own number, then check it and send.
       </p>
       {(showAll ? due : due.slice(0, SHOW_FIRST)).map((item) => (
         <div key={item.key} className="text-row">
