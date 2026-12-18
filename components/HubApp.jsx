@@ -2571,6 +2571,22 @@ function Invoices({ leads, invoices, setInvoices, expenses, setExpenses, quotes,
     setModal(null);
   };
   const markPaid = (inv) => setInvoices((is) => is.map((i) => (i.id === inv.id ? { ...i, status: "Paid", paidDate: today() } : i)));
+  // One tap on the Unpaid / Overdue tag in the list marks it paid, with a few seconds to undo a mis-tap.
+  const [justPaid, setJustPaid] = useState(null); // { id, name, status, paidDate }
+  useEffect(() => {
+    if (!justPaid) return undefined;
+    const tm = setTimeout(() => setJustPaid(null), 10000);
+    return () => clearTimeout(tm);
+  }, [justPaid]);
+  const tapPaid = (inv) => {
+    setJustPaid({ id: inv.id, name: inv.clientName || "Invoice", status: inv.status, paidDate: inv.paidDate ?? null });
+    markPaid(inv);
+  };
+  const undoPaid = () => {
+    if (!justPaid) return;
+    setInvoices((is) => is.map((i) => (i.id === justPaid.id ? { ...i, status: justPaid.status, paidDate: justPaid.paidDate } : i)));
+    setJustPaid(null);
+  };
 
   const effectiveStatus = (i) => (i.status === "Unpaid" && i.dueDate && i.dueDate < today() ? "Overdue" : i.status);
   const [query, setQuery] = useState("");
@@ -2608,6 +2624,12 @@ function Invoices({ leads, invoices, setInvoices, expenses, setExpenses, quotes,
           </select>
         </SearchBar>
       )}
+      {justPaid && (
+        <div className="undo-toast" role="status">
+          <span>Marked {justPaid.name} as paid</span>
+          <button className="link-btn" onClick={undoPaid}>Undo</button>
+        </div>
+      )}
       {invoices.length === 0 ? (
         <EmptyState icon={Receipt} title="No invoices yet" hint="Raise one directly, or convert an accepted quote from the Quotes tab." onAdd={() => setModal({ mode: "new", data: { items: [], status: "Unpaid", docNumber: previewNumber() } })} addLabel="Add invoice" />
       ) : visibleInvoices.length === 0 ? (
@@ -2620,7 +2642,11 @@ function Invoices({ leads, invoices, setInvoices, expenses, setExpenses, quotes,
                 <div className="row-card-title">{i.clientName || "Untitled"}{isDepositInvoice(i) && <span className="doc-kind-badge">Deposit invoice</span>}{i.title && <span className="doc-kind-badge">{i.title}</span>}</div>
                 <div className="row-card-meta">{money(itemsTotal(i.items))} + GST = {money(gstBreakdown(itemsTotal(i.items)).total)} · issued {i.issuedDate}{i.dueDate ? ` · due ${i.dueDate}` : ""}</div>
               </div>
-              <Tag label={effectiveStatus(i)} />
+              {i.status !== "Paid" ? (
+                <button type="button" className="tag" style={{ borderColor: statusColor[effectiveStatus(i)] || "#7C8B85", color: statusColor[effectiveStatus(i)] || "#7C8B85", background: "transparent", cursor: "pointer" }} title="Tap to mark as paid" onClick={(e) => { e.stopPropagation(); tapPaid(i); }}>
+                  {effectiveStatus(i)} ✓
+                </button>
+              ) : <Tag label={effectiveStatus(i)} />}
             </div>
           ))}
         </div>
