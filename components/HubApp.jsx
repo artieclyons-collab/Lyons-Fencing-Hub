@@ -17,7 +17,7 @@ import {
 } from "@/lib/constants";
 import {
   uid, money, today, itemsTotal, gstBreakdown, addMonths, formatDateAU,
-  buildFilename, suggestedNotes, postWording, SLEEPER_NOTE, calcMaterials, colorbondBays, aluminiumLayout, templateMaterialsCost, estFuelCost,
+  buildFilename, suggestedNotes, pastTense, postWording, SLEEPER_NOTE, calcMaterials, colorbondBays, aluminiumLayout, templateMaterialsCost, estFuelCost,
   isDepositInvoice, DEPOSIT_DUE_NOTE,
 } from "@/lib/logic";
 import { usePersistedList, usePersistedValue, usingSupabase } from "@/lib/storage";
@@ -1649,7 +1649,7 @@ function Quotes({ leads, quotes, setQuotes, setLeads, invoices, setInvoices, pen
   const createFinalInvoice = (q, depositPaid) => {
     const docNumber = previewNumber();
     bumpDocNumber();
-    const items = (q.items || []).map((it) => ({ ...it }));
+    const items = (q.items || []).map((it) => ({ ...it, desc: pastTense(it.desc) })); // (the finished job: "Supplied and installed…")
     const deposit = Number(depositPaid) || 0;
     if (deposit > 0) {
       items.push({
