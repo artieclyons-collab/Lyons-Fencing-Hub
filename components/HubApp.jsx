@@ -1124,7 +1124,7 @@ function BoundaryFinder({ address, notes, onAddNote }) {
       {state?.error && <p className="calc-note" style={{ color: "var(--bad)", margin: "6px 0 0" }}>{state.error}</p>}
       {state?.result && (
         <div className="panel" style={{ marginTop: 8 }}>
-          <p className="calc-note" style={{ margin: "0 0 6px" }}>{state.result.address}: {state.result.lotplan}, {Math.round(state.result.area)}m². Seen from the street. Lengths are the legal boundary, not the existing fence line.</p>
+          <p className="calc-note" style={{ margin: "0 0 6px" }}>{state.result.address}{state.result.lotplan ? `: ${state.result.lotplan}` : ""}, {Math.round(state.result.area)}m².{state.result.sides.some((s) => s.role === "front") ? " Left and right are as you'd see them from the street." : ""} Lengths are the legal boundary, not the existing fence line.</p>
           {state.result.sides.map((s, i) => (
             <div key={i} style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap", margin: "4px 0" }}>
               <strong style={{ minWidth: 150 }}>{s.label}</strong>
