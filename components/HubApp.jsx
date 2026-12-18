@@ -21,7 +21,7 @@ import {
   isDepositInvoice, DEPOSIT_DUE_NOTE,
 } from "@/lib/logic";
 import { usePersistedList, usePersistedValue, usingSupabase } from "@/lib/storage";
-import { lookupPrice, scanJobPhoto, estimateRouteDistance, refineQuoteWording } from "@/lib/ai";
+import { lookupPrice, scanJobPhoto, estimateRouteDistance, refineQuoteWording, lookupBoundaries } from "@/lib/ai";
 import { lookupSuburb } from "@/lib/geocode";
 import { scheduleEvents, addDaysIso } from "@/lib/schedule";
 import {
@@ -1100,6 +1100,47 @@ function Leads({ leads, quotes = [], setLeads, go, pendingOpen, clearOpen }) {
   );
 }
 
+// "Find boundary lengths" on a lead: the lot's outline from the Queensland map data, each side's length (front / left / rear / right as you'd see it
+// from the street) and how much the ground falls along it, so you know before the visit which sides need a rake. "Add" puts the line in the notes.
+function BoundaryFinder({ address, notes, onAddNote }) {
+  const [state, setState] = useState(null); // { loading } | { error } | { result }
+  const run = async () => {
+    setState({ loading: true });
+    try {
+      const r = await lookupBoundaries(address);
+      setState(r.ok ? { result: r } : { error: r.error });
+    } catch (e) {
+      setState({ error: e.message || "Couldn't look that up just now." });
+    }
+  };
+  const lineFor = (s) => `${s.label} ${Math.round(s.length * 10) / 10}m${s.verdict === "rake" ? " raked" : ""}`;
+  const has = (s) => String(notes || "").toLowerCase().includes(lineFor(s).toLowerCase());
+  const tone = (v) => (v === "rake" ? "var(--bad)" : v === "maybe" ? "var(--warn, #b7791f)" : "var(--muted, #666)");
+  return (
+    <div style={{ margin: "-4px 0 10px" }}>
+      <button type="button" className="btn-ghost small" disabled={!String(address || "").trim() || state?.loading} onClick={run}>
+        <MapPin size={14} /> {state?.loading ? "Looking up the lot…" : "Find boundary lengths and slope"}
+      </button>
+      {state?.error && <p className="calc-note" style={{ color: "var(--bad)", margin: "6px 0 0" }}>{state.error}</p>}
+      {state?.result && (
+        <div className="panel" style={{ marginTop: 8 }}>
+          <p className="calc-note" style={{ margin: "0 0 6px" }}>{state.result.address}: {state.result.lotplan}, {Math.round(state.result.area)}m². Seen from the street. Lengths are the legal boundary, not the existing fence line.</p>
+          {state.result.sides.map((s, i) => (
+            <div key={i} style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap", margin: "4px 0" }}>
+              <strong style={{ minWidth: 150 }}>{s.label}</strong>
+              <span>{Math.round(s.length * 10) / 10}m</span>
+              {s.rakeText && <span style={{ color: tone(s.verdict) }}>{s.slopePct > 0 ? "rises" : "falls"} {Math.abs(s.fall)}m ({Math.abs(s.slopePct)}%): {s.rakeText}</span>}
+              <button type="button" className="btn-ghost small" disabled={has(s)} onClick={() => onAddNote(lineFor(s))}>{has(s) ? "In notes" : "Add to notes"}</button>
+            </div>
+          ))}
+          {state.result.notes.map((n, i) => <p key={i} className="calc-note" style={{ margin: "4px 0 0" }}>{n}</p>)}
+          <p className="calc-note" style={{ margin: "6px 0 0" }}>The slope is the overall fall along the side from 1m LiDAR (bare ground), so check steps and retaining walls on site. "Raked" is added to the line when it needs a rake.</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function LeadModal({ initial, onClose, onSave, onDelete, onQuote }) {
   const [form, setForm] = useState(
     initial || { name: "", phone: "", email: "", address: "", jobType: JOB_TYPES[0], status: "New", notes: "" }
@@ -1129,6 +1170,7 @@ function LeadModal({ initial, onClose, onSave, onDelete, onQuote }) {
         <Field label="Email"><input value={form.email || ""} onChange={(e) => set("email", e.target.value)} placeholder="name@email.com" /></Field>
       </div>
       <Field label="Job address"><input value={form.address || ""} onChange={(e) => set("address", e.target.value)} placeholder="Site address" /></Field>
+      <BoundaryFinder address={form.address} notes={form.notes} onAddNote={(line) => set("notes", form.notes ? `${String(form.notes).replace(/\s+$/, "")}\n${line}` : line)} />
       <div className="field-pair">
         <Field label="Job type">
           <select value={form.jobType} onChange={(e) => set("jobType", e.target.value)}>
