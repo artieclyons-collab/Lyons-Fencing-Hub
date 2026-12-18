@@ -12,11 +12,12 @@ import { DEFAULT_TEXTS, CHASE_DAYS, dueTexts } from "@/lib/dueTexts";
 
 const TEXTS_KEY = "lyons:texts";
 const SHOW_FIRST = 6; // the rest sit behind "Show more" so the Board doesn't get long
+const VISIT_KEY = "lyons:visitTexted";
 const emailKind = { quote: "followup", job: "start", invoice: "chase", review: "review" };
 
 // where "Open" takes you for each kind of item (the quote, invoice or lead the text is about)
-const openTarget = (item) => (item.kind === "invoice" || item.kind === "review" ? { tab: "invoices", table: "invoices" } : item.kind === "lead" ? { tab: "leads", table: "leads" } : { tab: "quotes", table: "quotes" });
-const openLabel = (item) => (item.kind === "invoice" || item.kind === "review" ? "Open invoice" : item.kind === "lead" ? "Open lead" : "Open quote");
+const openTarget = (item) => (item.kind === "invoice" || item.kind === "review" ? { tab: "invoices", table: "invoices" } : item.kind === "lead" || item.kind === "visit" ? { tab: "leads", table: "leads" } : { tab: "quotes", table: "quotes" });
+const openLabel = (item) => (item.kind === "invoice" || item.kind === "review" ? "Open invoice" : item.kind === "lead" || item.kind === "visit" ? "Open lead" : "Open quote");
 
 export default function TextsToSend({ quotes, invoices, leads, setQuotes, setInvoices, setLeads, go }) {
   const [texts, setTexts] = useState(DEFAULT_TEXTS);
@@ -26,19 +27,30 @@ export default function TextsToSend({ quotes, invoices, leads, setQuotes, setInv
   const [showAll, setShowAll] = useState(false);
   const [emailing, setEmailing] = useState(null); // the item whose email is being prepared
   const [intro, setIntro] = useState(null); // the new lead whose first text is being written
+  const [visitSent, setVisitSent] = useState({}); // visit times already texted, kept on this device
   useEffect(() => {
     try { setTexts({ ...DEFAULT_TEXTS, ...(JSON.parse(window.localStorage.getItem(TEXTS_KEY) || "{}") || {}) }); } catch {}
+  }, []);
+  useEffect(() => {
+    try { setVisitSent(JSON.parse(window.localStorage.getItem(VISIT_KEY) || "{}") || {}); } catch {}
   }, []);
   const saveTexts = (next) => {
     setTexts(next);
     try { window.localStorage.setItem(TEXTS_KEY, JSON.stringify(next)); } catch {}
   };
 
-  const due = useMemo(() => dueTexts({ quotes, invoices, leads }, texts), [quotes, invoices, leads, texts]);
+  const due = useMemo(() => dueTexts({ quotes, invoices, leads }, texts, undefined, visitSent), [quotes, invoices, leads, texts, visitSent]);
 
   const markContacted = (lead) => setLeads?.((ls) => ls.map((l) => (l.id === lead.id && l.status === "New" ? { ...l, status: "Contacted" } : l)));
   const markDone = (item) => {
     if (item.kind === "lead") { markContacted(item.lead); setPending(null); return; }
+    if (item.kind === "visit") {
+      const next = { ...visitSent, [item.id]: item.mark.value };
+      setVisitSent(next);
+      try { window.localStorage.setItem(VISIT_KEY, JSON.stringify(next)); } catch {}
+      setPending(null);
+      return;
+    }
     // the mark goes on the quote (a review asked for the whole job) or the invoice, as the item says
     const targetId = item.mark.id || item.id;
     const patch = (rows) => rows.map((r) => (r.id === targetId ? { ...r, [item.mark.field]: item.mark.value } : r));
@@ -77,7 +89,7 @@ export default function TextsToSend({ quotes, invoices, leads, setQuotes, setInv
           <div className="upcoming-date">{item.badge}</div>
           <div className="text-main">
             <div className="upcoming-name">{item.who}</div>
-            <div className="upcoming-sub">{item.kind === "invoice" ? "Invoice" : item.kind === "review" ? "Review request" : item.kind === "job" ? "Booked job" : item.kind === "ask" ? "Before the job starts" : item.kind === "lead" ? "New hipages lead" : "Quote"} · {item.what}</div>
+            <div className="upcoming-sub">{item.kind === "invoice" ? "Invoice" : item.kind === "review" ? "Review request" : item.kind === "visit" ? "Site visit" : item.kind === "job" ? "Booked job" : item.kind === "ask" ? "Before the job starts" : item.kind === "lead" ? "New hipages lead" : "Quote"} · {item.what}</div>
             {pending === item.key ? (
               <div className="text-confirm">
                 Did you send it?
@@ -136,6 +148,11 @@ function WordingModal({ texts, onSave, onClose }) {
             <textarea rows={8} value={form.introOther} onChange={(e) => setForm({ ...form, introOther: e.target.value })} />
           </label>
           <button className="link-btn" onClick={() => setForm({ ...form, introOther: DEFAULT_TEXTS.introOther })}>Reset this one</button>
+          <label className="field" style={{ marginTop: 12 }}>
+            <span>Site visit time (blanks: {"{name}"}, {"{day}"}, {"{time}"})</span>
+            <textarea rows={4} value={form.visit} onChange={(e) => setForm({ ...form, visit: e.target.value })} />
+          </label>
+          <button className="link-btn" onClick={() => setForm({ ...form, visit: DEFAULT_TEXTS.visit })}>Reset this one</button>
           <label className="field" style={{ marginTop: 12 }}>
             <span>Start date (confirming a booked job)</span>
             <textarea rows={3} value={form.startConfirm} onChange={(e) => setForm({ ...form, startConfirm: e.target.value })} />
