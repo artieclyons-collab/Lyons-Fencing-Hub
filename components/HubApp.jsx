@@ -2339,7 +2339,7 @@ function QuoteModal({ pickOptions, initial, settings, materials, onClose, onSave
           <button type="button" className="btn-primary small" onClick={() => {
             const suggested = suggestedNotes(form.jobType, form.jobLength, form.items);
             const existing = form.notes ? form.notes.split("\n").map((n) => n.trim()) : [];
-            const merged = [...existing, ...suggested.filter((s) => !existing.includes(s) && !(/^Palings side to be confirmed/.test(s) && palingSide(form.notes)))];
+            const merged = [...existing, ...suggested.filter((s) => !existing.some((e) => e === s || (e.length > 45 && e.slice(0, 45) === s.slice(0, 45))) && !(/^Palings side to be confirmed/.test(s) && palingSide(form.notes)))];
             set("notes", merged.join("\n"));
           }}>
             <Plus size={14} /> Insert standard notes for this job
