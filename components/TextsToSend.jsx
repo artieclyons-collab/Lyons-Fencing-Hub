@@ -25,6 +25,7 @@ export default function TextsToSend({ quotes, invoices, leads, setQuotes, setInv
   const [pending, setPending] = useState(null); // key waiting for "did you send it?"
   const [copied, setCopied] = useState(null);
   const [showAll, setShowAll] = useState(false);
+  const [showSent, setShowSent] = useState(false);
   const [emailing, setEmailing] = useState(null); // the item whose email is being prepared
   const [intro, setIntro] = useState(null); // the new lead whose first text is being written
   const [visitSent, setVisitSent] = useState({}); // visit times already texted, kept on this device
@@ -73,7 +74,18 @@ export default function TextsToSend({ quotes, invoices, leads, setQuotes, setInv
     } catch {}
   };
 
-  if (due.length === 0) return null;
+  // visit texts already ticked off (the next few days), so one marked sent by mistake can be put back
+  const sentVisits = useMemo(() => {
+    const t0 = new Date(); const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const to = new Date(t0.getTime() + 2 * 86400000);
+    return leads.filter((l) => visitSent[l.id] && l.visitDate >= iso(t0) && l.visitDate <= iso(to)).sort((a, b) => `${a.visitDate} ${a.visitTime}`.localeCompare(`${b.visitDate} ${b.visitTime}`));
+  }, [leads, visitSent]);
+  const putBack = (id) => {
+    const next = { ...visitSent }; delete next[id];
+    setVisitSent(next);
+    try { window.localStorage.setItem(VISIT_KEY, JSON.stringify(next)); } catch {}
+  };
+  if (due.length === 0 && sentVisits.length === 0) return null;
   return (
     <div className="panel">
       <div className="panel-head">
@@ -114,6 +126,20 @@ export default function TextsToSend({ quotes, invoices, leads, setQuotes, setInv
       ))}
       {due.length > SHOW_FIRST && (
         <button className="link-btn" style={{ marginTop: 10 }} onClick={() => setShowAll((v) => !v)}>{showAll ? "Show fewer" : `Show ${due.length - SHOW_FIRST} more`}</button>
+      )}
+      {sentVisits.length > 0 && (
+        <div style={{ marginTop: 12 }}>
+          <button className="link-btn" onClick={() => setShowSent((v) => !v)}>{showSent ? "Hide" : "Show"} visit texts marked as sent ({sentVisits.length})</button>
+          {showSent && sentVisits.map((l) => (
+            <div key={l.id} className="text-row">
+              <div className="text-main">
+                <div className="upcoming-name">{l.name}</div>
+                <div className="upcoming-sub">Visit {l.visitDate} at {String(l.visitTime || "").slice(0, 5)}</div>
+                <div className="text-actions"><button className="btn-ghost small" onClick={() => putBack(l.id)}>Put back in the list</button></div>
+              </div>
+            </div>
+          ))}
+        </div>
       )}
       {emailing && <EmailModal kind={emailKind[emailing.kind]} id={emailing.id} title={`Email ${emailing.who}`} onClose={() => setEmailing(null)} />}
       {intro && <IntroTextModal lead={intro} onClose={() => setIntro(null)} onSent={markContacted} />}
