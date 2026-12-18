@@ -21,7 +21,7 @@ import {
   isDepositInvoice, DEPOSIT_DUE_NOTE,
 } from "@/lib/logic";
 import { usePersistedList, usePersistedValue, usingSupabase } from "@/lib/storage";
-import { lookupPrice, scanJobPhoto, estimateRouteDistance } from "@/lib/ai";
+import { lookupPrice, scanJobPhoto, estimateRouteDistance, refineQuoteWording } from "@/lib/ai";
 import { lookupSuburb } from "@/lib/geocode";
 import { scheduleEvents, addDaysIso } from "@/lib/schedule";
 import {
@@ -2010,6 +2010,41 @@ function QuoteModal({ pickOptions, initial, settings, materials, onClose, onSave
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // ----- the wording check: the draft was built from templates, so the AI reads the same notes and works anything the templates missed into the lines -----
+  const [wording, setWording] = useState(null); // { state: "checking" | "done" | "failed", changes: [], flags: [], before: items | null }
+  useEffect(() => {
+    const d = initial?._draft;
+    if (!d?.source || !(initial.items || []).length) return;
+    let alive = true;
+    setWording({ state: "checking", changes: [], flags: [], before: null });
+    const sent = initial.items.map((it) => ({ id: it.id, desc: it.desc, qty: it.qty, unit: it.unit, rate: it.rate, tpl: it.tpl }));
+    refineQuoteWording({ notes: d.source, title: initial._batch?.title || "", jobType: initial.jobType, items: sent })
+      .then((r) => {
+        if (!alive) return;
+        const changes = [];
+        let before = null;
+        setForm((cur) => {
+          before = cur.items;
+          const sentById = new Map(sent.map((s) => [s.id, s]));
+          const items = cur.items.map((it) => {
+            const e = r.edits.find((x) => x.id === it.id);
+            if (!e || it.desc !== sentById.get(it.id)?.desc) return it; // (changed by hand meanwhile: leave it)
+            changes.push(e.why || "Reworded a line to match your notes");
+            return { ...it, desc: e.desc, ...(e.rate && !Number(it.rate) ? { rate: e.rate } : {}) };
+          });
+          for (const a of r.adds) {
+            changes.push(`Added a line: ${a.why || a.desc.slice(0, 60)}${a.rate ? ` (price is my guess, $${a.rate}${a.unit === "m" ? "/m" : ""}${a.rateWhy ? `: ${a.rateWhy}` : ""})` : ""}`);
+            items.push({ id: uid(), desc: a.desc, qty: a.qty, rate: a.rate, unit: a.unit });
+          }
+          return changes.length ? { ...cur, items } : cur;
+        });
+        setWording({ state: "done", changes, flags: r.flags || [], before: changes.length ? before : null });
+      })
+      .catch(() => alive && setWording({ state: "failed", changes: [], flags: [], before: null }));
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Old fence removal length defaults to the overall job length (kept in sync unless you type over it), but only when the quote
   // actually has a removal line: a "no removal" job shouldn't get removal (and tip costs) it never had.
   const hasRemovalLine = (form.items || []).some((it) => /remov/i.test(it.desc || "") && !/vegetation/i.test(it.desc || ""));
@@ -2250,6 +2285,16 @@ function QuoteModal({ pickOptions, initial, settings, materials, onClose, onSave
               {form._draft.assumptions.map((t) => <li key={t}>{t}</li>)}
             </ul>
           )}
+          {wording?.state === "checking" && <p className="calc-note" style={{ margin: "6px 0 0" }}>Checking the wording against your notes…</p>}
+          {wording?.state === "done" && wording.changes.length > 0 && (
+            <div style={{ margin: "8px 0 0" }}>
+              <p className="calc-note" style={{ margin: "0 0 2px", fontWeight: 600 }}>Wording worked in from your notes:</p>
+              <ul className="draft-assume">{wording.changes.map((c, i) => <li key={i}>{c}</li>)}</ul>
+              {wording.before && <button type="button" className="btn-ghost small" onClick={() => { setItems(wording.before); setWording({ ...wording, changes: [], before: null }); }}>Undo these changes</button>}
+            </div>
+          )}
+          {wording?.state === "done" && wording.flags.length > 0 && <ul className="draft-assume">{wording.flags.map((c, i) => <li key={i}>{c}</li>)}</ul>}
+          {wording?.state === "failed" && <p className="calc-note" style={{ margin: "6px 0 0" }}>Couldn't check the wording against your notes just now: the lines below are straight from the templates.</p>}
           <p className="calc-note" style={{ margin: "6px 0 0" }}>These are a starting point from your notes, using your usual rates. Check the lines and the standard notes below, then save.</p>
         </div>
       )}
