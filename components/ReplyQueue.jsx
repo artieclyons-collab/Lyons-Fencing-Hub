@@ -4,6 +4,7 @@
 import { useMemo, useState } from "react";
 import { Mail, Send, X } from "lucide-react";
 import { replyDrafts, replyId } from "@/lib/replyQueue";
+import { hasQuote } from "@/lib/leadQuotes";
 
 function Draft({ d, lead, onSkip, onSent }) {
   const [subject, setSubject] = useState(d.subject);
@@ -34,9 +35,10 @@ function Draft({ d, lead, onSkip, onSent }) {
   );
 }
 
-export default function ReplyQueue({ expenses = [], setExpenses, leads = [] }) {
+export default function ReplyQueue({ expenses = [], setExpenses, leads = [], quotes = [] }) {
   const drafts = useMemo(() => replyDrafts(expenses), [expenses]);
-  const waiting = drafts.map((d) => ({ d, lead: leads.find((l) => l.id === d.leadId) })).filter((x) => x.lead && ["New", "Contacted"].includes(x.lead.status));
+  // (once a visit is booked or they have a quote, a "I'll be in touch to arrange a time" reply is out of date: it goes)
+  const waiting = drafts.map((d) => ({ d, lead: leads.find((l) => l.id === d.leadId) })).filter((x) => x.lead && ["New", "Contacted"].includes(x.lead.status) && !x.lead.visitDate && !hasQuote(x.lead, quotes));
   if (!waiting.length) return null;
   const drop = (leadId) => setExpenses?.((es) => es.filter((e) => e.id !== replyId(leadId)));
   return (

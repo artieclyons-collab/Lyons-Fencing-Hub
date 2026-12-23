@@ -845,7 +845,7 @@ function Dashboard({ leads, quotes, invoices, materials, expenses, go, setLeads,
 
       <Referrals leads={leads} quotes={quotes} invoices={invoices} setLeads={setLeads} setExpenses={setExpenses} go={go} />
 
-      <ReplyQueue expenses={expenses} setExpenses={setExpenses} leads={leads} />
+      <ReplyQueue expenses={expenses} setExpenses={setExpenses} leads={leads} quotes={quotes} />
 
       <NotSure expenses={expenses} setExpenses={setExpenses} setLeads={setLeads} />
 
