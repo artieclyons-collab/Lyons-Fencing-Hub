@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import crypto from "node:crypto";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { TABLE_COLUMNS, sanitizeRow } from "@/lib/tableSchema";
+import { freeNumbers } from "@/lib/docNumbers";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -48,6 +49,18 @@ export async function PUT(req, { params }) {
   // If the app knows about a column the database doesn't have yet (code deployed before its SQL migration was
   // run), save everything else rather than failing the whole save, and tell the app which columns were skipped.
   let rows = clean;
+  let renumbered = {};
+  // two documents must never share a number (a screen left open can offer one that has since been used)
+  if (table === "quotes" || table === "invoices") {
+    const [q, i] = await Promise.all([supabaseAdmin.from("quotes").select("id,docNumber"), supabaseAdmin.from("invoices").select("id,docNumber")]);
+    if (!q.error && !i.error) {
+      const existing = new Set((table === "quotes" ? q.data : i.data).map((r) => r.id));
+      const free = freeNumbers(clean, existing, [...q.data, ...i.data]);
+      rows = free.rows;
+      renumbered = free.renumbered;
+      if (free.next) await supabaseAdmin.from("settings").update({ nextDocNumber: String(free.next) }).eq("id", "1");
+    }
+  }
   const skipped = [];
   for (let attempt = 0; attempt < 6; attempt++) {
     const { error } = await supabaseAdmin.from(table).upsert(rows);
@@ -59,7 +72,7 @@ export async function PUT(req, { params }) {
     skipped.push(missing);
     rows = rows.map((r) => { const { [missing]: _drop, ...rest } = r; return rest; });
   }
-  return NextResponse.json(skipped.length ? { ok: true, skippedColumns: skipped } : { ok: true });
+  return NextResponse.json({ ok: true, ...(skipped.length ? { skippedColumns: skipped } : {}), ...(Object.keys(renumbered).length ? { renumbered } : {}) });
 }
 
 export async function DELETE(req, { params }) {
