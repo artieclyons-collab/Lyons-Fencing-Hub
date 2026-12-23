@@ -52,6 +52,8 @@ export async function POST(req, { params }) {
   }
 
   const { data: before } = await supabaseAdmin.from("quotes").select("docNumber,clientName,items,status").eq("id", id).limit(1);
+  // an answer is final: an old link opened again can't un-accept a booked job (or re-date it)
+  if (["Accepted", "Declined"].includes(before?.[0]?.status)) return NextResponse.json({ error: "This quote has already been answered. Please get in touch if you'd like to change it." }, { status: 409 });
   const { error } = await supabaseAdmin.from("quotes").update(updates).eq("id", id);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   // buzz the phone (only when the status really changed, so reopening the link and pressing the button again stays quiet)
