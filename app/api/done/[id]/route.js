@@ -1,3 +1,4 @@
+import { fullAddress } from "@/lib/address";
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { listPhotos, getSignoff, SIGNOFF_PREFIX, safeId } from "@/lib/jobPhotos";
@@ -18,7 +19,7 @@ export async function GET(_req, { params }) {
   const [photos, signoff] = await Promise.all([listPhotos(supabaseAdmin, id, { kinds: ["before", "after"] }), getSignoff(supabaseAdmin, id)]);
   return NextResponse.json({
     client: String(q.clientName || "").split(/\s+/)[0] || "",
-    place: [q.address, q.suburb].filter(Boolean).join(", "),
+    place: fullAddress(q),
     photos: photos.map((p) => ({ kind: p.kind, url: p.url })),
     signoff: signoff ? { name: signoff.name, at: signoff.at } : null,
   });

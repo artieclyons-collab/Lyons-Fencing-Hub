@@ -1,6 +1,7 @@
 "use client";
 // The Assistant tab: ask the hub a question (typed or spoken), size up a job from photos, write a reply to a client's email, and write a
 // reply to a Google review. The thinking happens in server routes (app/api/ask, app/api/ai/*) so the Anthropic key never reaches the phone.
+import { fullAddress } from "@/lib/address";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Mic, MicOff, Send, Camera, Mail, Star, Copy, Check, Volume2, VolumeX, X, Trash2, Sparkles, FileText } from "lucide-react";
 import { money, itemsTotal, gstBreakdown, uid, today } from "@/lib/logic";
@@ -246,7 +247,7 @@ function factsFor(person, quotes, invoices) {
   const ids = new Set(mine.map((q) => q.id));
   const theirs = invoices.filter((i) => (i.quoteId && ids.has(i.quoteId)) || (f.clientEmail && String(i.clientEmail || "").toLowerCase() === f.clientEmail.toLowerCase()));
   const lines = [];
-  if (f.address || f.suburb) lines.push(`Address: ${[f.address, f.suburb].filter(Boolean).join(", ")}`);
+  if (f.address || f.suburb) lines.push(`Address: ${fullAddress(f)}`);
   for (const q of mine) lines.push(`Quote ${q.docNumber || ""} (${q.jobType || "fencing"}${q.title ? `, ${q.title}` : ""}): ${q.status}, sent ${String(q.date || "").slice(0, 10)}, ${money(incTotal(q.items))} inc GST${q.startDate ? `, starts ${q.startDate}` : ""}`);
   for (const i of theirs) lines.push(`Invoice ${i.docNumber || ""}: ${i.status}, ${money(incTotal(i.items))} inc GST${i.dueDate ? `, due ${i.dueDate}` : ""}`);
   return lines.join("\n") || "No quotes or invoices on file for them.";

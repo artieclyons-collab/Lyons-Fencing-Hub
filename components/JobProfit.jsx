@@ -1,6 +1,7 @@
 "use client";
 // Finances panel: the estimated profit on each job (price, less the materials, less the labour), with the margin, plus the average margin by
 // job type. The working is in lib/jobProfit.js.
+import { fullAddress } from "@/lib/address";
 import { useEffect, useMemo, useState } from "react";
 import { PiggyBank } from "lucide-react";
 import { money } from "@/lib/logic";
@@ -24,7 +25,7 @@ export default function JobProfit({ jobs = [], settings, expenses = [], setExpen
       for (const q of need.slice(0, 15)) {
         if (stop) return;
         let km = 0;
-        try { km = Number(await estimateRouteDistance([q.address, q.suburb].filter(Boolean).join(", "), q.jobType)) || 0; } catch { km = 0; }
+        try { km = Number(await estimateRouteDistance(fullAddress(q), q.jobType)) || 0; } catch { km = 0; }
         if (stop) return;
         setExpenses?.((es) => [{ id: ROUTE_KM_ID, category: "System", description: JSON.stringify({ ...routeKmMap(es), [q.id]: km }), amount: "0", date: new Date().toISOString().slice(0, 10) }, ...es.filter((e) => e.id !== ROUTE_KM_ID)]);
         await new Promise((r) => setTimeout(r, 1500)); // the map lookup asks for about a second between addresses
