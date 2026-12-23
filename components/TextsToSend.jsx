@@ -54,7 +54,8 @@ export default function TextsToSend({ quotes, invoices, leads, setQuotes, setInv
     }
     // the mark goes on the quote (a review asked for the whole job) or the invoice, as the item says
     const targetId = item.mark.id || item.id;
-    const patch = (rows) => rows.map((r) => (r.id === targetId ? { ...r, [item.mark.field]: item.mark.value } : r));
+    const targets = item.mark.ids || [targetId]; // (one chaser can cover several invoices)
+    const patch = (rows) => rows.map((r) => (targets.includes(r.id) ? { ...r, [item.mark.field]: item.mark.value } : r));
     const onInvoices = item.mark.table ? item.mark.table === "invoices" : item.kind === "invoice" || item.kind === "review";
     if (onInvoices) setInvoices(patch);
     else setQuotes(patch);
