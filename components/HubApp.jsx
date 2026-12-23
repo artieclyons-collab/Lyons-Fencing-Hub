@@ -17,7 +17,7 @@ import {
 } from "@/lib/constants";
 import {
   uid, money, today, itemsTotal, gstBreakdown, addMonths, formatDateAU,
-  buildFilename, suggestedNotes, pastTense, postWording, SLEEPER_NOTE, calcMaterials, colorbondBays, aluminiumLayout, templateMaterialsCost, estFuelCost,
+  buildFilename, suggestedNotes, repairNote, pastTense, postWording, SLEEPER_NOTE, calcMaterials, colorbondBays, aluminiumLayout, templateMaterialsCost, estFuelCost,
   isDepositInvoice, DEPOSIT_DUE_NOTE,
 } from "@/lib/logic";
 import { usePersistedList, usePersistedValue, usingSupabase } from "@/lib/storage";
@@ -108,7 +108,7 @@ import { adjustForDimensions, materialsInputs } from "@/lib/quoteAdjust";
 import { parseReceipt } from "@/lib/receipt";
 import { extractAddress } from "@/lib/enquiry";
 import { readReceipt } from "@/lib/ocr";
-import { buildDocumentHtml, DOC_CSS } from "@/lib/docHtml";
+import { buildDocumentHtml, DOC_CSS, termsFor } from "@/lib/docHtml";
 
 // ---------- shared UI ----------
 function Tag({ label }) {
@@ -2138,9 +2138,11 @@ function QuoteModal({ pickOptions, initial, settings, materials, onClose, onSave
   // GST-inclusive, to compare like-for-like with the costs above (materials are entered inc GST too).
   const quoteTotal = gstBreakdown(itemsTotal(form.items)).total;
   const addNote = (snippet) => set("notes", form.notes ? `${form.notes}\n${snippet}` : snippet);
-  // Inserting a sleeper template drops the sleeper timber note in automatically (once).
+  // Inserting a sleeper or repair template drops its note in automatically (once).
   const handleTemplateInserted = (t) => {
-    if (/sleeper/i.test(t.desc) && !(form.notes || "").includes(SLEEPER_NOTE)) addNote(SLEEPER_NOTE);
+    const repair = repairNote(form.jobType, [...(form.items || []), { tpl: t.label, desc: t.desc, unit: t.unit }]);
+    const add = [/sleeper/i.test(t.desc) ? SLEEPER_NOTE : "", repair].filter((n) => n && !(form.notes || "").includes(n));
+    if (add.length) addNote(add.join("\n"));
   };
 
   // notes read from a photo or screenshot (components/QuotePhoto.jsx) -> quote lines, the same way "Start quote" on a lead does it
@@ -2459,8 +2461,8 @@ function QuoteModal({ pickOptions, initial, settings, materials, onClose, onSave
         <p className="calc-note" style={{ marginTop: 6 }}>One term per line. Change, add or delete lines for this quote only; the standard terms are used for every other quote.</p>
         <textarea
           rows={10}
-          value={String(form.terms || "").trim() ? form.terms : STANDARD_TERMS.join("\n")}
-          onChange={(e) => set("terms", e.target.value.trim() === STANDARD_TERMS.join("\n").trim() ? "" : e.target.value)}
+          value={String(form.terms || "").trim() ? form.terms : termsFor(form).join("\n")}
+          onChange={(e) => set("terms", e.target.value.trim() === termsFor({ notes: form.notes }).join("\n").trim() ? "" : e.target.value)}
         />
         {String(form.terms || "").trim() && (
           <button type="button" className="link-btn" onClick={() => set("terms", "")}>Put the standard terms back</button>
