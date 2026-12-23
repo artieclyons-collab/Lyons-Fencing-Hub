@@ -26,6 +26,7 @@ import { relevantParts } from "@/lib/relevant";
 import { clientFromQuotes } from "@/lib/leadQuotes";
 import { sendPush, decisionAlert, nudgeUnanswered, nudgeNeedsReply, referralDueAlert, dailyTextsDigest, sundayLabourReminder } from "@/lib/push";
 import { calendarRound } from "@/lib/calendarRound";
+import { depositUpdates } from "@/lib/depositDates";
 import { foldUpdate, jobFacts } from "@/lib/noteSummary";
 import { draftAlternativeQuote } from "@/lib/variantDraft";
 import { triageMessage } from "@/lib/triage";
@@ -476,6 +477,11 @@ export async function POST(req) {
     } catch (e) {
       console.log("inbox: phone alerts failed —", String(e?.message || e).slice(0, 120));
     }
+    // a moved job takes its unpaid deposit invoice with it
+    try {
+      const [q, i] = await Promise.all(["quotes", "invoices"].map((t) => supabaseAdmin.from(t).select("*")));
+      for (const { id, items, dueDate } of q.error || i.error ? [] : depositUpdates(q.data, i.data)) await supabaseAdmin.from("invoices").update({ items, dueDate }).eq("id", id);
+    } catch (e) { console.log("inbox: deposit dates not updated —", String(e?.message || e).slice(0, 100)); }
     // keep the calendar in step even when the hub isn't open (on the outside timer only; the open hub does its own)
     if (hasKey(req)) {
       try { await calendarRound(supabaseAdmin); } catch (e) { console.log("inbox: calendar sync failed —", String(e?.message || e).slice(0, 120)); }

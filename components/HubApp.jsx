@@ -3,6 +3,8 @@
 // Component structure and behaviour are unchanged — only the storage layer
 // (Supabase instead of window.storage), the AI calls (server routes instead of
 // direct API calls) and the document download (real PDF endpoint) differ.
+import { fullAddress } from "@/lib/address";
+import { depositUpdates } from "@/lib/depositDates";
 import { useState, useEffect, useMemo, useRef, Fragment } from "react";
 import {
   LayoutGrid, Users, FileText, Receipt, Boxes, Wallet,
@@ -697,8 +699,9 @@ function Dashboard({ leads, quotes, invoices, materials, expenses, go, setLeads,
 
   const phoneLeads = newLeads.filter((l) => l.source === "phone_agent").length;
   const names = (list, get) => {
-    const shown = list.slice(0, 3).map(get).join(", ");
-    return list.length > 3 ? `${shown} +${list.length - 3} more` : shown;
+    const each = [...new Set(list.map(get))];
+    const shown = each.slice(0, 3).join(", ");
+    return each.length > 3 ? `${shown} +${each.length - 3} more` : shown;
   };
   const attention = [];
   if (overdue.length > 0) {
@@ -3076,14 +3079,14 @@ function Clients({ leads, quotes, invoices, go }) {
     quotes.forEach((q) => {
       const c = touch(q.clientName, q);
       if (!c) return;
-      const full = [q.address, q.suburb].filter(Boolean).join(", ");
+      const full = fullAddress(q);
       if (full) c.addresses.add(full);
       c.quotes.push(q);
     });
     invoices.forEach((i) => {
       const c = touch(i.clientName, i);
       if (!c) return;
-      const full = [i.address, i.suburb].filter(Boolean).join(", ");
+      const full = fullAddress(i);
       if (full) c.addresses.add(full);
       c.invoices.push(i);
     });
@@ -4551,6 +4554,12 @@ export default function HubApp() {
   const [invoices, setInvoices, invoicesLoaded] = usePersistedList("lyons:invoices");
   const [materials, setMaterials, materialsLoaded] = usePersistedList("lyons:materials");
   const [expenses, setExpenses, expensesLoaded] = usePersistedList("lyons:expenses");
+  // a moved job takes its unpaid deposit invoice with it (the date on it, and when it's due)
+  useEffect(() => {
+    if (!quotesLoaded || !invoicesLoaded) return;
+    const moved = depositUpdates(quotes, invoices);
+    if (moved.length) setInvoices((list) => list.map((i) => { const u = moved.find((m) => m.id === i.id); return u ? { ...i, ...u } : i; }));
+  }, [quotes, invoices, quotesLoaded, invoicesLoaded]);
   // an email or phone typed once is filled in on the client's other quotes, invoices and lead (only blanks, only when it's unambiguous: lib/contactSync.js)
   useEffect(() => {
     if (!leadsLoaded || !quotesLoaded || !invoicesLoaded) return;

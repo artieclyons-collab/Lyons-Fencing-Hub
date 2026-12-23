@@ -2,6 +2,7 @@
 // "Today / Tomorrow" on the Board: everything for one day in one place — the weather, each job (where, how long,
 // who to call) and each quote visit in time order — with directions and a copy-as-text button.
 // It reads the same schedule the Board calendar and iPhone feed use, so it can't disagree with them.
+import { fullAddress } from "@/lib/address";
 import { useState, useEffect } from "react";
 import { Sun, Cloud, CloudSun, CloudFog, CloudDrizzle, CloudRain, CloudLightning, Hammer, Users, Navigation, Phone, Copy, Check, Route, FileText, Send } from "lucide-react";
 import { addDaysIso } from "@/lib/schedule";
@@ -22,7 +23,7 @@ const clock = (hhmm) => {
 };
 const longDay = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString("en-AU", { weekday: "long", day: "numeric", month: "long" });
 const localToday = () => new Date().toLocaleDateString("en-CA"); // YYYY-MM-DD in the device's time zone
-const place = (o) => [o.address, o.suburb].filter(Boolean).join(", ");
+const place = (o) => fullAddress(o);
 const clip = (s, n = 160) => (s && s.length > n ? `${s.slice(0, n)}…` : s || "");
 
 export default function DaySheet({ events, quotes, leads, forecast, go }) {
