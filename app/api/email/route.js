@@ -9,6 +9,7 @@
 // twice within two minutes, and there is a daily limit.
 import { NextResponse } from "next/server";
 import { sameClientName } from "@/lib/leadQuotes";
+import { sameClient, differentPeople } from "@/lib/samePerson";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { renderPdf } from "@/lib/pdf";
 import { buildFilename, money, itemsTotal, gstBreakdown } from "@/lib/logic";
@@ -81,17 +82,17 @@ async function handle(req) {
     return NextResponse.json({ error: "Emailing needs one small database update first (migration 8 in the supabase folder).", needsMigration: true }, { status: 501 });
   }
   const client = norm(recs[0].clientName);
-  if (recs.some((r) => norm(r.clientName) !== client)) return NextResponse.json({ error: "Those belong to different clients, so they can't go in one email." }, { status: 400 });
+  if (recs.some((r) => norm(r.clientName) !== client || differentPeople(recs[0], r))) return NextResponse.json({ error: "Those belong to different clients, so they can't go in one email." }, { status: 400 });
 
   // Who it goes to: the email saved on the document, else on its quote, else the matching lead's.
-  const { data: leads } = await supabaseAdmin.from("leads").select("id,name,phone,email,status");
+  const { data: leads } = await supabaseAdmin.from("leads").select("id,name,phone,email,address,status");
   const emailFor = async (rec) => {
     if (isEmail(rec.clientEmail)) return rec.clientEmail.trim();
     const quote = spec.table === "invoices" && rec.quoteId ? (await supabaseAdmin.from("quotes").select("clientName,clientPhone,clientEmail").eq("id", rec.quoteId).maybeSingle()).data : null;
     // (the linked quote only counts when it's for the same person: a neighbour's invoice shares the quote with the client)
     if (quote && sameClientName(quote.clientName, rec.clientName) && isEmail(quote.clientEmail)) return quote.clientEmail.trim();
     const phone = tail(rec.clientPhone || (quote && sameClientName(quote.clientName, rec.clientName) ? quote.clientPhone : ""));
-    const lead = (leads || []).find((l) => isEmail(l.email) && ((phone.length >= 8 && tail(l.phone) === phone) || norm(l.name) === norm(rec.clientName)));
+    const lead = (leads || []).find((l) => isEmail(l.email) && ((phone.length >= 8 && tail(l.phone) === phone) || sameClient(l, rec)));
     return lead?.email?.trim() || "";
   };
   const addresses = [...new Set((await Promise.all(recs.map(emailFor))).filter(Boolean))];
@@ -113,7 +114,7 @@ async function handle(req) {
     const eligible = (r) => (spec.table === "quotes" ? ["Draft", "Sent"].includes(r.status) : r.status !== "Paid");
     const others = spec.pdf
       ? (all || [])
-          .filter((r) => !ids.includes(r.id) && norm(r.clientName) === client && eligible(r))
+          .filter((r) => !ids.includes(r.id) && norm(r.clientName) === client && recs.every((x) => !differentPeople(x, r)) && eligible(r))
           .map((r) => ({ id: r.id, label: [r.docNumber, r.jobType, money(gstBreakdown(itemsTotal(r.items)).total)].filter(Boolean).join(" · ") }))
       : [];
     // The cash price that could be offered for each quote (the quote email and its follow-up only)
@@ -178,7 +179,7 @@ async function handle(req) {
     // A quote that has gone out moves its lead on from New/Contacted to Quoted (a quote made outside "Start quote" never did).
     if (body.kind === "quote") {
       const p = tail(rec.clientPhone);
-      const lead = (leads || []).find((l) => ["New", "Contacted"].includes(l.status) && ((p.length === 9 && tail(l.phone) === p) || norm(l.name) === norm(rec.clientName)));
+      const lead = (leads || []).find((l) => ["New", "Contacted"].includes(l.status) && ((p.length === 9 && tail(l.phone) === p) || sameClient(l, rec)));
       if (lead) {
         const { error: le } = await supabaseAdmin.from("leads").update({ status: "Quoted" }).eq("id", lead.id).in("status", ["New", "Contacted"]);
         if (le) console.error("quote sent but the lead wasn't moved to Quoted", le.message);

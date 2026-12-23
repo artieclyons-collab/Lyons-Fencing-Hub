@@ -32,6 +32,7 @@ import { rainLevel, isWetDay, wetDates, weatherIcon, RAIN_LABEL, WEATHER_LOCATIO
 import { matchesQuery, quoteText, invoiceText, leadText } from "@/lib/search";
 import TextsToSend from "./TextsToSend";
 import BookedJobs from "./BookedJobs";
+import { sameClient, differentPeople, phoneFor } from "@/lib/samePerson";
 import IntroTextModal from "./IntroTextModal";
 import { hasQuote, coveredByQuote, quoteTag, sameClientName } from "@/lib/leadQuotes";
 import { needsIntro } from "@/lib/introText";
@@ -1954,9 +1955,9 @@ function QuoteModal({ pickOptions, initial, settings, materials, onClose, onSave
   // this quote plus the client's other quotes that are out with them (so "Text client" names them all, not just the open one)
   const outQuoteNumbers = useMemo(() => {
     const key = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-    const others = (allQuotes || []).filter((q) => q.id !== form.id && q.status === "Sent" && q.docNumber && key(q.clientName) && key(q.clientName) === key(form.clientName)).map((q) => q.docNumber);
+    const others = (allQuotes || []).filter((q) => q.id !== form.id && q.status === "Sent" && q.docNumber && key(q.clientName) && key(q.clientName) === key(form.clientName) && !differentPeople(form, q)).map((q) => q.docNumber);
     return [...new Set([form.docNumber, ...others].filter(Boolean))].sort((a, b) => (Number(String(a).match(/\d+/)?.[0]) || 0) - (Number(String(b).match(/\d+/)?.[0]) || 0));
-  }, [allQuotes, form.id, form.docNumber, form.clientName]);
+  }, [allQuotes, form.id, form.docNumber, form.clientName, form.clientPhone, form.clientEmail, form.address]);
   const [scanPrefill, setScanPrefill] = useState(null);
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState("");
@@ -2670,10 +2671,9 @@ function Invoices({ leads, invoices, setInvoices, expenses, setExpenses, quotes,
           nextNumber={previewNumber()}
           pickOptions={clientOptions({ leads: leads || [], quotes, invoices })}
           phone={(() => {
-            const nm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
             // only a quote for the same person: Fiona's invoice is linked to Emma's quote, which must not give Emma's number
-            const q = (quotes || []).find((x) => x.id === modal.data?.quoteId && sameClientName(x.clientName, modal.data?.clientName)) || (quotes || []).find((x) => x.clientPhone && nm(x.clientName) === nm(modal.data?.clientName));
-            return q?.clientPhone || (leads || []).find((l) => l.phone && nm(l.name) === nm(modal.data?.clientName))?.phone || "";
+            const q = (quotes || []).find((x) => x.id === modal.data?.quoteId && sameClientName(x.clientName, modal.data?.clientName));
+            return q?.clientPhone || phoneFor(modal.data || {}, [...(quotes || []), ...(leads || [])]);
           })()}
         />
       )}
@@ -3057,32 +3057,37 @@ function ShoppingList({ quotes, invoices = [], materials = [], go }) {
 function Clients({ leads, quotes, invoices, go }) {
   const clientMap = useMemo(() => {
     const map = {};
-    const touch = (name) => {
+    const touch = (name, record) => {
       if (!name) return null;
-      if (!map[name]) map[name] = { name, addresses: new Set(), quotes: [], invoices: [], leadStatus: null };
-      return map[name];
+      const list = (map[name] ||= []);
+      let c = list.find((x) => !differentPeople(x.who, record));
+      if (!c) { c = { key: `${name}|${list.length}`, name, who: { name }, addresses: new Set(), quotes: [], invoices: [], leadStatus: null }; list.push(c); }
+      c.who.phone ||= record.clientPhone ?? record.phone;
+      c.who.email ||= record.clientEmail ?? record.email;
+      c.who.address ||= record.address;
+      return c;
     };
     leads.forEach((l) => {
-      const c = touch(l.name);
+      const c = touch(l.name, l);
       if (!c) return;
       if (l.address) c.addresses.add(l.address);
       c.leadStatus = l.status;
     });
     quotes.forEach((q) => {
-      const c = touch(q.clientName);
+      const c = touch(q.clientName, q);
       if (!c) return;
       const full = [q.address, q.suburb].filter(Boolean).join(", ");
       if (full) c.addresses.add(full);
       c.quotes.push(q);
     });
     invoices.forEach((i) => {
-      const c = touch(i.clientName);
+      const c = touch(i.clientName, i);
       if (!c) return;
       const full = [i.address, i.suburb].filter(Boolean).join(", ");
       if (full) c.addresses.add(full);
       c.invoices.push(i);
     });
-    return Object.values(map).sort((a, b) => a.name.localeCompare(b.name));
+    return Object.values(map).flat().sort((a, b) => a.name.localeCompare(b.name));
   }, [leads, quotes, invoices]);
 
   const statusFor = (c) => {
@@ -3111,7 +3116,7 @@ function Clients({ leads, quotes, invoices, go }) {
             const invoicedTotal = c.invoices.reduce((s, i) => s + itemsTotal(i.items), 0);
             const paidTotal = c.invoices.filter((i) => i.status === "Paid").reduce((s, i) => s + itemsTotal(i.items), 0);
             return (
-              <div className="row-card client-card" key={c.name} onClick={() => go("quotes")}>
+              <div className="row-card client-card" key={c.key} onClick={() => go("quotes")}>
                 <div className="row-card-main">
                   <div className="row-card-title">{c.name}</div>
                   <div className="row-card-meta">
@@ -3868,7 +3873,7 @@ function VisitPlanner({ leads, quotes, setLeads, setQuotes, go }) {
   const sameClient = (q, l) => {
     const tail9 = (p) => String(p || "").replace(/\D/g, "").slice(-9);
     const nm = (x) => String(x || "").toLowerCase().replace(/[^a-z0-9]/g, "");
-    return (tail9(q.clientPhone).length >= 8 && tail9(q.clientPhone) === tail9(l.phone)) || (nm(q.clientName) && nm(q.clientName) === nm(l.name));
+    return (tail9(q.clientPhone).length >= 8 && tail9(q.clientPhone) === tail9(l.phone)) || sameClient(q, l);
   };
   const rescheduleReqs = leads
     .filter((l) => l.status !== "Lost")
