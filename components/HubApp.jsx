@@ -9,7 +9,8 @@ import {
   Plus, X, Phone, MapPin, Trash2, ChevronRight,
   AlertTriangle, TrendingUp, TrendingDown, Check, Fuel, Settings, ClipboardPaste, Camera, CalendarDays, UserCircle, Download,
   ShoppingCart, Share2, Copy, Scissors, Hammer, Clock, Search, Droplets, Sun, Cloud, CloudSun, CloudFog, CloudDrizzle, CloudRain, CloudLightning,
-  Route, Navigation, Lock, Unlock, Car, Map as MapIcon, Send, Smartphone, Undo2, Mail, GripVertical, Sparkles, Upload, ChevronUp, ChevronDown } from "lucide-react";
+  Route, Navigation, Lock, Unlock, Car, Map as MapIcon, Send, Smartphone, Undo2, Mail, GripVertical, Sparkles, Upload, ChevronUp, ChevronDown, CalendarCheck,
+} from "lucide-react";
 
 import {
   JOB_TYPES, LEAD_STATUSES, QUOTE_STATUSES, INVOICE_STATUSES, EXPENSE_CATEGORIES,
@@ -30,6 +31,7 @@ import {
 import { rainLevel, isWetDay, wetDates, weatherIcon, RAIN_LABEL, WEATHER_LOCATION } from "@/lib/weather";
 import { matchesQuery, quoteText, invoiceText, leadText } from "@/lib/search";
 import TextsToSend from "./TextsToSend";
+import BookedJobs from "./BookedJobs";
 import IntroTextModal from "./IntroTextModal";
 import { hasQuote, coveredByQuote, quoteTag, sameClientName } from "@/lib/leadQuotes";
 import { needsIntro } from "@/lib/introText";
@@ -1232,6 +1234,8 @@ function WordingNote({ it, fenceHeight }) {
   const [, bump] = useState(0);
   const t = it.tpl ? JOB_TEMPLATES.find((j) => j.label === it.tpl) : null;
   if (!t) return null;
+  // a sleeper line written for another height or sleeper size isn't an edit of the standard 2m wording, so don't offer to save it as that
+  if (/w\/ sleeper 2m$/.test(t.label) && !/total height to 2 metres high/.test(String(it.desc || ""))) return null;
   const std = postWording(String(t.desc).replace(/\{height\}/g, fenceHeight || "1.8"), it.qty);
   const edited = !!String(it.desc || "").trim() && String(it.desc).trim() !== std.trim();
   const saved = hasSavedWording(t.label);
@@ -4483,11 +4487,18 @@ function VisitPlanner({ leads, quotes, setLeads, setQuotes, go }) {
   );
 }
 
+// the Booked jobs tab, with the forecast for its rain flags and the same "suggest dates" box the Board uses
+function BookedJobsTab(props) {
+  const wet = useWetDates();
+  return <BookedJobs {...props} wet={wet} ScheduleModal={ScheduleModal} />;
+}
+
 // ---------- App shell ----------
 const TABS = [
   { key: "dashboard", label: "Board", icon: LayoutGrid },
   { key: "leads", label: "Leads", icon: Users },
   { key: "visits", label: "Visit planner", icon: Route },
+  { key: "jobs", label: "Booked jobs", icon: CalendarCheck },
   { key: "clients", label: "Clients", icon: UserCircle },
   { key: "quotes", label: "Quotes", icon: FileText },
   { key: "invoices", label: "Invoices", icon: Receipt },
@@ -4680,6 +4691,7 @@ export default function HubApp() {
             {tab === "dashboard" && <Dashboard leads={leads} quotes={quotes} invoices={invoices} materials={materials} expenses={expenses} go={go} setLeads={setLeads} setQuotes={setQuotes} setInvoices={setInvoices} setExpenses={setExpenses} />}
             {tab === "leads" && <Leads leads={leads} quotes={quotes} setLeads={setLeads} go={go} pendingOpen={pendingOpen} clearOpen={() => setPendingOpen(null)} />}
             {tab === "visits" && <VisitPlanner leads={leads} quotes={quotes} setLeads={setLeads} setQuotes={setQuotes} go={go} />}
+            {tab === "jobs" && <BookedJobsTab quotes={quotes} invoices={invoices} expenses={expenses} setQuotes={setQuotes} setExpenses={setExpenses} go={go} />}
             {tab === "clients" && <Clients leads={leads} quotes={quotes} invoices={invoices} go={go} />}
             {tab === "quotes" && <Quotes leads={leads} quotes={quotes} setQuotes={setQuotes} setLeads={setLeads} invoices={invoices} setInvoices={setInvoices} pendingNewFrom={pendingNewFrom} clearPending={() => setPendingNewFrom(null)} pendingOpen={pendingOpen} clearOpen={() => setPendingOpen(null)} settings={docSettings} materials={materials} bumpDocNumber={bumpDocNumber} go={go} />}
             {tab === "invoices" && <Invoices leads={leads} invoices={invoices} setInvoices={setInvoices} expenses={expenses} setExpenses={setExpenses} quotes={quotes} settings={docSettings} bumpDocNumber={bumpDocNumber} pendingOpen={pendingOpen} clearOpen={() => setPendingOpen(null)} />}
