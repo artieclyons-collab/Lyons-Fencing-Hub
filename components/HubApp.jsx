@@ -5,6 +5,7 @@
 // direct API calls) and the document download (real PDF endpoint) differ.
 import { fullAddress } from "@/lib/address";
 import { depositUpdates } from "@/lib/depositDates";
+import { depositInvoiceFor, depositIdFor } from "@/lib/depositInvoice";
 import { useState, useEffect, useMemo, useRef, Fragment } from "react";
 import {
   LayoutGrid, Users, FileText, Receipt, Boxes, Wallet,
@@ -21,7 +22,7 @@ import {
 import {
   uid, money, today, itemsTotal, gstBreakdown, addMonths, formatDateAU,
   buildFilename, suggestedNotes, repairNote, pastTense, postWording, SLEEPER_NOTE, calcMaterials, colorbondBays, aluminiumLayout, templateMaterialsCost, estFuelCost,
-  isDepositInvoice, DEPOSIT_DUE_NOTE,
+  isDepositInvoice,
 } from "@/lib/logic";
 import { usePersistedList, usePersistedValue, usingSupabase } from "@/lib/storage";
 import { lookupPrice, scanJobPhoto, estimateRouteDistance, refineQuoteWording, lookupBoundaries } from "@/lib/ai";
@@ -1628,7 +1629,7 @@ function Quotes({ leads, quotes, setQuotes, setLeads, invoices, setInvoices, pen
     if (row.status === "Accepted" && !wasAccepted && (row.items || []).length > 0 && itemsTotal(row.items) > 0 && !invoices.some((i) => i.quoteId === newId && isDepositInvoice(i))) {
       const docNumber = row.id ? previewNumber() : `LFS${(Number(settings?.nextDocNumber) || 458) + 1}`;
       bumpDocNumber();
-      const dep = buildDepositInvoice({ ...row, id: newId }, docNumber);
+      const dep = buildDepositInvoice({ ...row, id: newId }, docNumber, depositIdFor(newId));
       setInvoices((is) => [dep, ...is]);
       setAutoDeposit({ docNumber, name: row.clientName, total: gstBreakdown(itemsTotal(dep.items)).total });
     }
@@ -1732,38 +1733,8 @@ function Quotes({ leads, quotes, setQuotes, setLeads, invoices, setInvoices, pen
     setFinalInvoiceQuote(null);
   };
 
-  // Bills just the deposit — the ex-GST line amount works out so that once GST is
-  // added back on, the invoice total lands exactly on the deposit % of the full job.
   // `docNumber` is passed in when the quote was only just created (it took the next number itself).
-  const buildDepositInvoice = (q, docNumber) => {
-    const depositPct = Number(q.depositPercent) || 10;
-    const exGstAmount = itemsTotal(q.items) * (depositPct / 100);
-    const inv = {
-      id: uid(),
-      docNumber,
-      title: q.title || "",
-      billName: q.billName || "",
-      clientName: q.clientName,
-      clientEmail: q.clientEmail || "",
-      address: q.address,
-      suburb: q.suburb,
-      jobType: q.jobType,
-      items: [{
-        id: uid(),
-        desc: `Deposit (${depositPct}%) for ${q.docNumber || "quote"} — ${q.jobType || "fencing"} job${q.startDate ? `, starting ${formatDateAU(q.startDate)}` : ""}.`,
-        qty: 1,
-        rate: Number(exGstAmount.toFixed(2)),
-        unit: "job",
-      }],
-      status: "Unpaid",
-      issuedDate: today(),
-      // A deposit is due before the job starts: the day before the start date, or today if that's already passed.
-      dueDate: q.startDate ? (addDaysIso(q.startDate, -1) < today() ? today() : addDaysIso(q.startDate, -1)) : "",
-      notes: `${DEPOSIT_DUE_NOTE}, per quote ${q.docNumber || ""}.`,
-      quoteId: q.id,
-    };
-    return inv;
-  };
+  const buildDepositInvoice = (q, docNumber, id = uid()) => depositInvoiceFor(q, { id, lineId: uid(), docNumber });
   const createDepositInvoice = (q, docNumber = previewNumber()) => {
     bumpDocNumber();
     setInvoices((is) => [buildDepositInvoice(q, docNumber), ...is]);

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabaseAdmin";
 import { today, itemsTotal, gstBreakdown } from "@/lib/logic";
 import { sendPush } from "@/lib/push";
+import { raiseDeposit } from "@/lib/raiseDeposit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -56,13 +57,15 @@ export async function POST(req, { params }) {
   if (["Accepted", "Declined"].includes(before?.[0]?.status)) return NextResponse.json({ error: "This quote has already been answered. Please get in touch if you'd like to change it." }, { status: 409 });
   const { error } = await supabaseAdmin.from("quotes").update(updates).eq("id", id);
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  // the deposit invoice is raised straight away, as when you mark a quote Accepted yourself (it isn't sent to the client)
+  const deposit = updates.status === "Accepted" ? await raiseDeposit(supabaseAdmin, id) : null;
   // buzz the phone (only when the status really changed, so reopening the link and pressing the button again stays quiet)
   const q = before?.[0];
   if (q && q.status !== updates.status) {
     try {
       const accepted = updates.status === "Accepted";
       const total = Math.round(gstBreakdown(itemsTotal(q.items)).total).toLocaleString("en-AU");
-      await sendPush(supabaseAdmin, { title: accepted ? `Quote accepted: ${q.clientName || "a client"}` : `Quote declined: ${q.clientName || "a client"}`, body: `${q.docNumber || "Their quote"} · $${total} inc. GST${accepted ? ". Tap to set a start date." : ""}`, tag: `decision-${id}`, url: "/?tab=quotes" });
+      await sendPush(supabaseAdmin, { title: accepted ? `Quote accepted: ${q.clientName || "a client"}` : `Quote declined: ${q.clientName || "a client"}`, body: `${q.docNumber || "Their quote"} · $${total} inc. GST${deposit ? `. Deposit invoice ${deposit.docNumber} is ready to send` : ""}${accepted ? ". Tap to set a start date." : ""}`, tag: `decision-${id}`, url: "/?tab=quotes" });
     } catch { /* the alert is a bonus */ }
   }
   return NextResponse.json({ ok: true, quote: updates });
