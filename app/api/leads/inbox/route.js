@@ -33,6 +33,9 @@ import { applyWorkOrder } from "@/lib/workOrderApply";
 import { mondayBrief } from "@/lib/brief";
 import { attachmentsOf, looksLikeSupplierMail, isSupplierSender, importSupplierMails } from "@/lib/supplierMail";
 import { EMAIL_IN_ID, INBOX_CURSOR_ID } from "@/lib/systemRows";
+import { handleChangeRequest, dryRun } from "@/lib/autoEdits";
+import { getMailer, sendEmail } from "@/lib/email";
+import { renderPdf } from "@/lib/pdf";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -70,7 +73,7 @@ let lastRun = 0;
 
 // New emails worth acting on -> [{ kind: "hipages"|"client", messageId, receivedAt, subject, text, display, address, headers }]
 // `keep(summary)` decides, from the envelope and headers alone, which ones are downloaded in full.
-async function fetchEmails(since, keep, seenSupplier = new Set(), isKnown = () => true) {
+async function fetchEmails(since, keep, seenSupplier = new Set(), isKnown = () => true, isClient = () => false) {
   const client = new ImapFlow({
     host: process.env.IMAP_HOST || "imap.gmail.com",
     port: Number(process.env.IMAP_PORT) || 993,
@@ -112,7 +115,7 @@ async function fetchEmails(since, keep, seenSupplier = new Set(), isKnown = () =
         .filter((s) => s.receivedAt > since)
         .map((s) => { const c = classifyWhy({ address: s.address, subject: s.subject, headers: s.headers, self: process.env.GMAIL_USER }); return { ...s, kind: c.kind, why: c.why }; })
         .filter((s) => {
-          if (looksLikeSupplierMail(s) || isSupplierSender(s)) { if (WORKISH.test(s.subject)) note(s, "ignored: it looks like a supplier's invoice or receipt"); return false; } // a supplier's email is never a lead
+          if ((looksLikeSupplierMail(s) && !isClient(s)) || isSupplierSender(s)) { if (WORKISH.test(s.subject)) note(s, "ignored: it looks like a supplier's invoice or receipt"); return false; } // a supplier's email is never a lead
           if (!s.kind) { if (WORKISH.test(s.subject)) note(s, `ignored: ${s.why}`); return false; }
           if (s.kind === "hipages" && !isJobDetails({ from: s.address, subject: s.subject })) return false;
           if (s.kind !== "hipages" && !keep(s)) { note(s, "ignored: a reply from someone who isn't a lead or client"); return false; }
@@ -122,7 +125,7 @@ async function fetchEmails(since, keep, seenSupplier = new Set(), isKnown = () =
       candidates.splice(0, Math.max(0, candidates.length - MAX_DOWNLOADED));
       // Supplier invoices and receipts (a PDF or photo from Our Town, Bunnings...): downloaded separately, once each.
       const supKey = (s) => s.headers["message-id"] || `uid${s.uid}`;
-      const supplierCandidates = listed.filter((s) => s.receivedAt > since && looksLikeSupplierMail(s) && !seenSupplier.has(supKey(s))).slice(-MAX_SUPPLIER_MAILS);
+      const supplierCandidates = listed.filter((s) => s.receivedAt > since && looksLikeSupplierMail(s) && !isClient(s) && !seenSupplier.has(supKey(s))).slice(-MAX_SUPPLIER_MAILS);
       for (const s of supplierCandidates) {
        try {
         const msg = await client.fetchOne(String(s.uid), { source: true }, { uid: true });
@@ -188,6 +191,10 @@ export async function POST(req) {
   if (!configured()) return NextResponse.json({ configured: false });
   if (!supabaseAdmin) return NextResponse.json({ error: "Database not configured" }, { status: 501 });
   await loadTemplateWording(supabaseAdmin); // drafts use the wording you saved on job templates
+  if (new URL(req.url).searchParams.get("autofix") === "dry" && hasKey(req)) {
+    const b = await req.json().catch(() => ({}));
+    return NextResponse.json(await dryRun({ db: supabaseAdmin, address: b.address, text: b.text }), NO_STORE);
+  }
   // remember that the outside timer (cron-job.org) is calling, so the Board can say whether it's set up
   if (hasKey(req)) await supabaseAdmin.from("expenses").upsert({ id: "sys-timer", category: "System", description: JSON.stringify({ last: new Date().toISOString() }), amount: "0", date: new Date().toISOString().slice(0, 10) });
   if (running || Date.now() - lastRun < MIN_GAP_MS) return NextResponse.json({ configured: true, skipped: true });
@@ -216,6 +223,10 @@ export async function POST(req) {
       if (x) knownEmails.add(boxOf(x));
       for (const k of nameKeys(q.clientName)) knownNames.add(k);
     }
+    // everyone a quote or invoice has gone to is a client
+    const clientBoxes = new Set();
+    for (const t of ["quotes", "invoices"]) for (const r of (await supabaseAdmin.from(t).select("clientEmail")).data || []) if (r.clientEmail) clientBoxes.add(boxOf(r.clientEmail));
+    for (const x of clientBoxes) knownEmails.add(x);
     // A reply is worth reading when it's from a known address, from someone whose name is a lead or a client (they may be writing from
     // an address the hub never saw, like a quote that was emailed before the hub did it), or it's a reply to one of your own quote emails.
     // supplier-invoice emails already looked at (kept in one small row, newest 300), so a re-read never pays Claude twice for the same email
@@ -224,7 +235,7 @@ export async function POST(req) {
     let supSeenList = [];
     try { supSeenList = JSON.parse(supSeenRow?.description || "[]") || []; } catch { supSeenList = []; }
     const isKnown = (s) => knownEmails.has(boxOf(s.address)) || nameKeys(s.display).some((k) => knownNames.has(k));
-    const emails = await fetchEmails(since, (s) => !isReply(s) || isPlainForward(s) || isKnown(s) || /lyons fencing/i.test(s.subject), new Set(supSeenList), isKnown);
+    const emails = await fetchEmails(since, (s) => !isReply(s) || isPlainForward(s) || isKnown(s) || /lyons fencing/i.test(s.subject), new Set(supSeenList), isKnown, (s) => clientBoxes.has(boxOf(s.address)));
     let quotesCache = null; // loaded only if an email sounds like an acceptance or a decline
     const loadQuotes = async () => {
       if (!quotesCache) quotesCache = (await supabaseAdmin.from("quotes").select("id,docNumber,clientName,clientPhone,clientEmail,address,suburb,jobType,status,date")).data || [];
@@ -288,6 +299,23 @@ export async function POST(req) {
           console.log("inbox: work order applied");
         } catch (err) { console.log("inbox: work order couldn't be applied —", String(err?.message || err).slice(0, 100)); }
         continue;
+      }
+
+      // A client asking for a wording change or another copy of their quote / invoice gets it back by itself (lib/autoEdits.js)
+      if (!e.unverified && clientBoxes.has(boxOf(e.address))) {
+        let auto = null;
+        try {
+          const mailer = getMailer();
+          if (mailer) auto = await handleChangeRequest({ db: supabaseAdmin, email: e, render: renderPdf, send: (m) => sendEmail({ mailer, ...m }) });
+        } catch (err) { console.log("inbox: change request failed —", String(err?.message || err).slice(0, 120)); }
+        if (auto?.done) continue;
+        if (auto?.sent) {
+          updated.push(`${auto.name} (sent updated ${auto.numbers.join(", ")})`);
+          trace(e, `replied with ${auto.numbers.join(", ")}`);
+          alerts.push({ title: `Replied to ${auto.name} for you`, body: `Sent the updated ${auto.numbers.join(", ")}. It's in your Sent folder.`, tag: `auto-${auto.numbers[0]}`, url: "/?tab=invoices" });
+          continue;
+        }
+        if (auto) alerts.push({ title: `${auto.name} needs a reply from you`, body: `Not sent automatically: ${auto.why}.`, tag: `auto-${e.address}`, url: "/" });
       }
 
       // A person's email.
