@@ -9,9 +9,13 @@ export const maxDuration = 30;
 // The suburb part of a lookup like "12 Smith St Burleigh Waters, QLD, Australia",
 // "10 Tropicana Ct, Burleigh Waters, QLD, Australia" or "Currumbin Waters, Gold Coast QLD, Australia".
 const suburbOf = (q) => {
-  const base = q.replace(/,\s*(Gold Coast )?QLD,\s*Australia$/i, "");
-  if (base.includes(",")) return base.split(",").pop().trim(); // "street, suburb" -> suburb
-  return base.replace(/^.*\d[^,]*?\s+(?=[A-Za-z]+(\s[A-Za-z]+)?$)/, "").trim(); // "12 Smith St Suburb" -> Suburb
+  // drop the country, state and postcode (and our "Gold Coast" hint), wherever they are
+  const base = q.replace(/,\s*Australia$/i, "").replace(/\b(?:QLD|NSW|Queensland|New South Wales)\b/gi, "").replace(/\b\d{4}\s*(?=,|$)/g, "").replace(/\bGold Coast\b/gi, "");
+  const parts = base.split(",").map((x) => x.trim()).filter(Boolean);
+  const last = parts.length > 1 ? parts[parts.length - 1] : (parts[0] || "").replace(/^.*\d[^,]*?\s+(?=[A-Za-z]+(\s[A-Za-z]+)?$)/, "").trim(); // "12 Smith St Suburb" -> Suburb
+  // a street on its own is not a suburb: better to say it can't be found than to drop a pin in some other town
+  if (/\d/.test(last) || /\b(?:street|st|road|rd|avenue|ave|av|drive|dr|court|ct|crescent|cres|parade|pde|close|cl|place|pl|terrace|tce|way|lane|ln|circuit|cct|boulevard|blvd)$/i.test(last)) return "";
+  return last;
 };
 
 // Street abbreviations written out in full, since the map data often has "Court", not "Ct".
@@ -29,7 +33,8 @@ export async function POST(req) {
     // Full text first, then simpler versions — a suburb on its own is often what the map data is missing.
     const q = String(query);
     const sub = suburbOf(q);
-    const attempts = [q, expand(q), `${sub}, Queensland, Australia`, `${sub} QLD`].filter((x, i, arr) => x && arr.indexOf(x) === i);
+    const state = /\b(?:NSW|New South Wales)\b/i.test(q) ? ["New South Wales", "NSW"] : ["Queensland", "QLD"];
+    const attempts = [q, expand(q), ...(sub ? [`${sub}, ${state[0]}, Australia`, `${sub} ${state[1]}`] : [])].filter((x, i, arr) => x && arr.indexOf(x) === i);
 
     let top = null;
     for (const text of attempts) {
