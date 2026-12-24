@@ -110,7 +110,7 @@ import { buildNodes, runPlan } from "@/lib/visitRun";
 import { PLACES, fmtClock, fmtHHMM, parseTime, TRAFFIC_FACTOR } from "@/lib/visitPlanner";
 import { parseAvailability, parseDay, withAvailability, parseNotesAvailability, cancellationHint, rescheduleHint, ownNotes } from "@/lib/availability";
 import { parseSiteNotes, parseSiteJobs } from "@/lib/siteNotes";
-import { adjustForDimensions, materialsInputs } from "@/lib/quoteAdjust";
+import { adjustForDimensions, materialsInputs, followLines } from "@/lib/quoteAdjust";
 import { parseReceipt } from "@/lib/receipt";
 import { extractAddress } from "@/lib/enquiry";
 import { readReceipt } from "@/lib/ocr";
@@ -1279,7 +1279,7 @@ function WordingNote({ it, fenceHeight }) {
 }
 
 // ---------- Line items editor (shared by Quotes & Invoices) ----------
-function LineItems({ items, setItems, defaultLength, fenceHeight, onInsertTemplate }) {
+function LineItems({ items, setItems, defaultLength, fenceHeight, onInsertTemplate, onSettled }) {
   // changing the quantity of a template line keeps "post" / "posts" right in its wording (unless you've changed the wording yourself)
   const update = (id, k, v) => setItems((its) => its.map((it) => {
     if (it.id !== id) return it;
@@ -1316,7 +1316,7 @@ function LineItems({ items, setItems, defaultLength, fenceHeight, onInsertTempla
       {items.map((it, idx) => (
         <Fragment key={it.id}>
         <div className="line-item li-move">
-          <input className="li-desc" placeholder="Description" value={it.desc} onChange={(e) => update(it.id, "desc", e.target.value)} />
+          <input className="li-desc" placeholder="Description" value={it.desc} onChange={(e) => update(it.id, "desc", e.target.value)} onBlur={() => onSettled?.()} />
           <input className="li-num" type="number" placeholder="Qty" value={it.qty} onChange={(e) => update(it.id, "qty", e.target.value)} />
           <input className="li-num" type="number" placeholder="Rate" value={it.rate} onChange={(e) => update(it.id, "rate", e.target.value)} />
           <span className="li-total">{money(Number(it.qty || 0) * Number(it.rate || 0))}</span>
@@ -2098,6 +2098,26 @@ function QuoteModal({ pickOptions, initial, settings, materials, onClose, onSave
       setAdjusted({ changes: r.changes, warnings: r.warnings, stale: (form.materialsBreakdown || []).length > 0 });
     }
   };
+  // Reword, add or remove a line and the standard notes (bitumen, hardwood posts, sleepers, Colorbond colour…) follow what the lines say.
+  const settledItems = useRef(form.items);
+  const follow = (cur) => {
+    const r = followLines(cur, settledItems.current);
+    settledItems.current = cur.items;
+    if (!r.patch) return cur;
+    setAdjusted((a) => ({ changes: r.changes, warnings: r.warnings, stale: a?.stale || false }));
+    settledItems.current = r.patch.items;
+    return { ...cur, ...r.patch };
+  };
+  const settle = () => {
+    const next = follow(form);
+    if (next !== form) setForm((cur) => ({ ...cur, items: next.items, notes: next.notes, jobType: next.jobType }));
+    return next;
+  };
+  const lineSet = (form.items || []).map((it) => it.id).join();
+  useEffect(() => {
+    settle();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lineSet]);
   // The shopping list was worked out for the old size: redo it for the new one.
   const recalcMaterials = () => {
     const sections = sectionsFromQuote(form);
@@ -2326,7 +2346,7 @@ function QuoteModal({ pickOptions, initial, settings, materials, onClose, onSave
         <p className="calc-note">This is what the client sees and pays — "Insert job template" below uses your job length and fence height automatically.</p>
         <QuotePhoto hasLines={form.items.length > 0} onApply={applyPhotoNotes} />
         {photoMsg && <p className="calc-note" style={{ margin: "0 0 8px" }}>{photoMsg}</p>}
-        <LineItems items={form.items} setItems={setItems} defaultLength={form.jobLength} fenceHeight={form.fenceHeight} onInsertTemplate={handleTemplateInserted} />
+        <LineItems items={form.items} setItems={setItems} defaultLength={form.jobLength} fenceHeight={form.fenceHeight} onInsertTemplate={handleTemplateInserted} onSettled={settle} />
       </FieldGroup>
 
       <div className="panel job-cost-panel">
@@ -2501,7 +2521,7 @@ function QuoteModal({ pickOptions, initial, settings, materials, onClose, onSave
         <button className="btn-ghost" onClick={() => setShowPreview(true)}><FileText size={15} /> Preview & PDF</button>
         {initial?.id && <button className="btn-ghost" onClick={() => setShowEmail(true)} title="Emails the saved quote with the PDF attached"><Mail size={15} /> Email quote</button>}
         {initial?.id && <button className="btn-ghost" onClick={() => setTextClient(true)} title="Opens a ready-written text to their number in Messages"><Send size={15} /> Text client</button>}
-        <button className="btn-primary" onClick={() => onSave(form)} disabled={!form.clientName}><Check size={15} /> Save</button>
+        <button className="btn-primary" onClick={() => onSave(settle())} disabled={!form.clientName}><Check size={15} /> Save</button>
       </div>
       {linkFallback && (
         <p className="calc-note" style={{ padding: "0 18px 16px" }}>Couldn't copy automatically — here's the link to send: <strong style={{ userSelect: "all" }}>{linkFallback}</strong></p>
