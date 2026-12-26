@@ -1122,7 +1122,7 @@ function BoundaryFinder({ address, notes, onAddNote }) {
   };
   const lineFor = (s) => `${s.label} ${Math.round(s.length * 10) / 10}m${s.verdict === "rake" ? " raked" : ""}`;
   const has = (s) => String(notes || "").toLowerCase().includes(lineFor(s).toLowerCase());
-  const tone = (v) => (v === "rake" ? "var(--bad)" : v === "maybe" ? "var(--warn, #b7791f)" : "var(--muted, #666)");
+  const tone = (v) => (v === "rake" ? "var(--bad)" : "var(--muted, #666)");
   return (
     <div style={{ margin: "-4px 0 10px" }}>
       <button type="button" className="btn-ghost small" disabled={!String(address || "").trim() || state?.loading} onClick={run}>
@@ -1141,7 +1141,7 @@ function BoundaryFinder({ address, notes, onAddNote }) {
             </div>
           ))}
           {state.result.notes.map((n, i) => <p key={i} className="calc-note" style={{ margin: "4px 0 0" }}>{n}</p>)}
-          <p className="calc-note" style={{ margin: "6px 0 0" }}>The slope is the overall fall along the side from 1m LiDAR (bare ground), so check steps and retaining walls on site. "Raked" is added to the line when it needs a rake.</p>
+          <p className="calc-note" style={{ margin: "6px 0 0" }}>The slope is the overall fall along the side from 1m LiDAR (bare ground), so check steps and retaining walls on site. "Raked" is added to the line when it's steeper than your 1790mm sheets can take (more than 20mm over 800mm).</p>
         </div>
       )}
     </div>
