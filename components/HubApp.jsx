@@ -108,7 +108,7 @@ import { sectionsFromQuote, calcFromQuote } from "@/lib/quoteMaterials";
 import { collectVisits, collectJobDays, HOME, WORK_START } from "@/lib/visitData";
 import { buildNodes, runPlan } from "@/lib/visitRun";
 import { PLACES, fmtClock, fmtHHMM, parseTime, TRAFFIC_FACTOR } from "@/lib/visitPlanner";
-import { parseAvailability, parseDay, withAvailability, parseNotesAvailability, cancellationHint, rescheduleHint, ownNotes } from "@/lib/availability";
+import { parseAvailability, parseDay, withAvailability, parseNotesAvailability, cancellationHint, rescheduleHint } from "@/lib/availability";
 import { parseSiteNotes, parseSiteJobs } from "@/lib/siteNotes";
 import { adjustForDimensions, materialsInputs, followLines } from "@/lib/quoteAdjust";
 import { parseReceipt } from "@/lib/receipt";
@@ -1198,13 +1198,14 @@ function LeadModal({ initial, onClose, onSave, onDelete, onQuote }) {
       <Field label="Notes (site notes become the quote)">
         <textarea rows={4} value={form.notes || ""} onChange={(e) => set("notes", e.target.value)} placeholder={"One job per line, e.g.\n26m 1.8 colorbond raked\nremove old fence\n1 gate\n(For several quotes, leave a blank line between them and give each a heading, e.g. Left side.)\n(“Available from 3:30pm onwards.” is picked up by the visit planner)"} />
         {(() => {
-          const ds = parseSiteJobs(ownNotes(form.notes), { jobType: form.jobType }).filter((x) => x.items.length > 0);
+          // the same reader "Start quote" uses, so this list can't show a different number of quotes to the ones that open
+          const ds = quotesFromLead(form).filter((x) => x.items.length > 0);
           if (ds.length === 0) return null;
-          if (ds.length === 1) return <span className="calc-note" style={{ display: "block", marginTop: 6 }}><Check size={12} style={{ verticalAlign: "-2px" }} /> Quote preview: {ds[0].summary.join(" · ")} — tap Start quote to draft it.</span>;
+          if (ds.length === 1) return <span className="calc-note" style={{ display: "block", marginTop: 6 }}><Check size={12} style={{ verticalAlign: "-2px" }} /> Quote preview: {ds[0]._draft.summary.join(" · ")} — tap Start quote to draft it.</span>;
           return (
             <span className="calc-note" style={{ display: "block", marginTop: 6 }}>
-              <Check size={12} style={{ verticalAlign: "-2px" }} /> {ds.length} separate quotes (each paragraph, and each “A or B” option, is its own quote) — tap Start quote and they open one after another:
-              {ds.map((x, i) => <span key={i} style={{ display: "block", marginLeft: 16 }}>{x.title || `Quote ${i + 1}`}: {x.summary.join(" · ")}</span>)}
+              <Check size={12} style={{ verticalAlign: "-2px" }} /> {ds.length} separate quotes (each paragraph, unit number and “A or B” option is its own quote) — tap Start quote and they open one after another:
+              {ds.map((x, i) => <span key={i} style={{ display: "block", marginLeft: 16 }}>{x._batch?.title || `Quote ${i + 1}`}: {x._draft.summary.join(" · ")}</span>)}
             </span>
           );
         })()}
