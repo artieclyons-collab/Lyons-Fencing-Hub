@@ -45,7 +45,7 @@ import FinanceBreakdown from "./FinanceBreakdown";
 import { cashDeals } from "@/lib/cashPrice";
 import { buildJobs, totalsOf, buildWeeks, weekLabel, shortDate, addDays, jobsSince, bookedSummary, projectedOf } from "@/lib/finances";
 import { labourLines, isLabourRow } from "@/lib/labourInvoice";
-import { isSystemRow, textLinkStatus, emailLogOf } from "@/lib/systemRows";
+import { draftChecksOf, isSystemRow, textLinkStatus, emailLogOf } from "@/lib/systemRows";
 import { isSupplierRow, supplierInvoices } from "@/lib/supplierInvoice";
 import SupplierInvoices from "./SupplierInvoices";
 import SplitModal from "./SplitModal";
@@ -1545,7 +1545,7 @@ function useWetDates() {
   return wet;
 }
 
-function Quotes({ leads, quotes, setQuotes, setLeads, invoices, setInvoices, pendingNewFrom, clearPending, pendingOpen, clearOpen, settings, materials, bumpDocNumber, go }) {
+function Quotes({ expenses = [], leads, quotes, setQuotes, setLeads, invoices, setInvoices, pendingNewFrom, clearPending, pendingOpen, clearOpen, settings, materials, bumpDocNumber, go }) {
   const wetDays = useWetDates();
   const [modal, setModal] = useState(null);
   const [quickScanning, setQuickScanning] = useState(false);
@@ -1850,6 +1850,7 @@ function Quotes({ leads, quotes, setQuotes, setLeads, invoices, setInvoices, pen
         <QuoteModal
           key={modal.data?.id || `new-${modal.dupKey || 0}`}
           initial={modal.data}
+          draftChecks={draftChecksOf(expenses, modal.data?.docNumber)}
           wetDays={wetDays}
           settings={settings}
           materials={materials}
@@ -1917,7 +1918,7 @@ function FinalInvoiceModal({ quote, suggestedDeposit, onClose, onCreate }) {
   );
 }
 
-function QuoteModal({ pickOptions, initial, settings, materials, onClose, onSave, onSkip, onDelete, onDuplicate, onVariant, leads = [], onSplit, onFinalInvoice, onCreateDeposit, depositInvoice, allQuotes = [], wetDays = null, onTexted }) {
+function QuoteModal({ pickOptions, initial, settings, materials, onClose, onSave, onSkip, onDelete, onDuplicate, onVariant, draftChecks = [], leads = [], onSplit, onFinalInvoice, onCreateDeposit, depositInvoice, allQuotes = [], wetDays = null, onTexted }) {
   const [form, setForm] = useState({ clientName: "", clientPhone: "", address: "", suburb: "", jobType: JOB_TYPES[0], status: "Draft", date: today(), items: [], jobLength: "", fenceHeight: "1.8", distanceKm: "", employees: "", labourRateType: LABOUR_RATES[0].id, hours: "", removalLength: "", materialsCost: 0, docNumber: "", depositPercent: "10", notes: "", startDate: "", ...initial });
   const [showCalc, setShowCalc] = useState(false);
   // things that look wrong against what the client said and what you usually charge (warnings only; nothing is changed)
@@ -2316,6 +2317,12 @@ function QuoteModal({ pickOptions, initial, settings, materials, onClose, onSave
           </p>
           {onSkip && <button type="button" className="btn-ghost small" onClick={onSkip}>Skip this one</button>}
           {form._batch.index > 1 && <span className="calc-note" style={{ marginLeft: 8 }}>Closing this window stops the rest.</span>}
+        </div>
+      )}
+      {form.status === "Draft" && draftChecks.length > 0 && (
+        <div className="panel draft-note">
+          <div className="panel-head"><ClipboardPaste size={16} /><span>Drafted for you: check before sending</span></div>
+          <ul className="draft-assume">{draftChecks.map((t, i) => <li key={i}>{t}</li>)}</ul>
         </div>
       )}
       {form._draft && (
@@ -3394,7 +3401,7 @@ function InboxRunner() {
       try {
         const r = await fetch("/api/leads/inbox", { method: "POST" });
         const b = await r.json().catch(() => ({}));
-        if (b.created > 0 || b.updated > 0) window.dispatchEvent(new Event("hub-refresh"));
+        if (b.created > 0 || b.updated > 0 || b.drafted?.length) window.dispatchEvent(new Event("hub-refresh"));
       } catch {
         // offline: next time
       } finally {
@@ -4699,7 +4706,7 @@ export default function HubApp() {
             {tab === "visits" && <VisitPlanner leads={leads} quotes={quotes} setLeads={setLeads} setQuotes={setQuotes} go={go} />}
             {tab === "jobs" && <BookedJobsTab quotes={quotes} invoices={invoices} expenses={expenses} setQuotes={setQuotes} setExpenses={setExpenses} go={go} />}
             {tab === "clients" && <Clients leads={leads} quotes={quotes} invoices={invoices} go={go} />}
-            {tab === "quotes" && <Quotes leads={leads} quotes={quotes} setQuotes={setQuotes} setLeads={setLeads} invoices={invoices} setInvoices={setInvoices} pendingNewFrom={pendingNewFrom} clearPending={() => setPendingNewFrom(null)} pendingOpen={pendingOpen} clearOpen={() => setPendingOpen(null)} settings={docSettings} materials={materials} bumpDocNumber={bumpDocNumber} go={go} />}
+            {tab === "quotes" && <Quotes expenses={expenses} leads={leads} quotes={quotes} setQuotes={setQuotes} setLeads={setLeads} invoices={invoices} setInvoices={setInvoices} pendingNewFrom={pendingNewFrom} clearPending={() => setPendingNewFrom(null)} pendingOpen={pendingOpen} clearOpen={() => setPendingOpen(null)} settings={docSettings} materials={materials} bumpDocNumber={bumpDocNumber} go={go} />}
             {tab === "invoices" && <Invoices leads={leads} invoices={invoices} setInvoices={setInvoices} expenses={expenses} setExpenses={setExpenses} quotes={quotes} settings={docSettings} bumpDocNumber={bumpDocNumber} pendingOpen={pendingOpen} clearOpen={() => setPendingOpen(null)} />}
             {tab === "materials" && <Materials materials={materials} setMaterials={setMaterials} />}
             {tab === "shopping" && <ShoppingList quotes={quotes} invoices={invoices} materials={materials} go={go} />}

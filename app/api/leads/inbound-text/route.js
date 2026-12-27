@@ -13,6 +13,7 @@ import { detectDecision, decideQuote, saveDecision } from "@/lib/quoteDecision";
 import { removeIfWentElsewhere } from "@/lib/lostLead";
 import { decisionAlert } from "@/lib/push";
 import { draftAlternativeQuote } from "@/lib/variantDraft";
+import { worthDrafting, queueDraft } from "@/lib/autoDraft";
 import { triageMessage } from "@/lib/triage";
 import { detectVisitRequest, visitWantedLine, VISIT_WANTED, NO_VISIT } from "@/lib/visitRequest";
 import { foldUpdate, jobFacts } from "@/lib/noteSummary";
@@ -170,6 +171,7 @@ async function handle(req) {
       };
       const { error: cErr } = await supabaseAdmin.from("leads").upsert(row, { onConflict: "id", ignoreDuplicates: true });
       if (cErr) return NextResponse.json({ error: cErr.message }, { status: 500 });
+      if (newWork && worthDrafting(text)) await queueDraft(supabaseAdmin, { key: `txt-${row.id}-${Date.now()}`, leadId: row.id, text });
       console.log(`inbound-text: a client's text kept on a lead under their own name${newWork ? " (a new request)" : ""}`);
       if (newWork) { try { await sendPush(supabaseAdmin, { title: `New request: ${row.name}`, body: rel.slice(0, 120), tag: `lead-${row.id}`, url: "/" }); } catch {} }
       return NextResponse.json({ ok: true, matched: false, created: true, client: true, newWork, leadId: row.id });
@@ -213,6 +215,7 @@ async function handle(req) {
     const { error: insErr } = await supabaseAdmin.from("leads").upsert(row, { onConflict: "id", ignoreDuplicates: true });
     if (insErr) return NextResponse.json({ error: insErr.message }, { status: 500 });
     console.log(`inbound-text: new lead created from a text (number ending ${from.slice(-3)})`);
+    if (worthDrafting(text)) await queueDraft(supabaseAdmin, { key: `txt-${row.id}-${Date.now()}`, leadId: row.id, text });
     try { await sendPush(supabaseAdmin, { title: `New enquiry: ${row.name}`, body: [row.address, notes].filter(Boolean).join(" · ").slice(0, 120), tag: `lead-${row.id}`, url: "/" }); } catch {}
     return NextResponse.json({ ok: true, matched: false, created: true, leadId: row.id });
   }
@@ -227,6 +230,7 @@ async function handle(req) {
       };
       const { error: insErr } = await supabaseAdmin.from("leads").upsert(row, { onConflict: "id", ignoreDuplicates: true });
       if (insErr) return NextResponse.json({ error: insErr.message }, { status: 500 });
+      if (worthDrafting(text)) await queueDraft(supabaseAdmin, { key: `txt-${row.id}-${Date.now()}`, leadId: row.id, text });
       try { await sendPush(supabaseAdmin, { title: `New enquiry: ${row.name}`, body: row.notes.slice(0, 120), tag: `lead-${row.id}`, url: "/" }); } catch {}
       return NextResponse.json({ ok: true, matched: false, created: true, leadId: row.id });
     }
@@ -330,6 +334,9 @@ async function handle(req) {
       try { await sendPush(supabaseAdmin, { title: `Wants a visit: ${lead.name}`, body: visit.by ? `Asked you to come and look by ${visit.by}. It's on the Visit planner.` : "Asked you to come and look. It's on the Visit planner.", tag: `visit-${lead.id}`, url: "/?tab=visits" }); } catch {}
     }
   }
+
+  // Job details by text: the quote is drafted from them once the texts stop coming (lib/autoDraft.js, run by the inbox check)
+  if (!decided && worthDrafting(text)) await queueDraft(supabaseAdmin, { key: `txt-${lead.id}-${Date.now()}`, leadId: lead.id, text });
 
   // "My neighbour wants Colorbond instead": the other-material quote is drafted from the one already sent (never sent by itself)
   if (!decided) {

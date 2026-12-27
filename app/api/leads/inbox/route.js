@@ -29,6 +29,7 @@ import { calendarRound } from "@/lib/calendarRound";
 import { depositUpdates } from "@/lib/depositDates";
 import { foldUpdate, jobFacts } from "@/lib/noteSummary";
 import { draftAlternativeQuote } from "@/lib/variantDraft";
+import { worthDrafting, draftFiles, queueDraft, runDraftQueue, draftFor } from "@/lib/autoDraft";
 import { triageMessage } from "@/lib/triage";
 import { parseWorkOrder } from "@/lib/workOrder";
 import { applyWorkOrder } from "@/lib/workOrderApply";
@@ -153,7 +154,7 @@ async function fetchEmails(since, keep, seenSupplier = new Set(), isKnown = () =
         // A forged email could change a lead or accept a quote, so a failed check drops anything from (or about) someone the hub knows.
         // A stranger's first enquiry is only ever a new lead for you to look at, so it's kept and flagged rather than lost.
         if (failed && (isReply(s) || isKnown(s))) { note(s, `not read: Gmail's ${failed[1].toUpperCase()} check on the sender failed, so it could be forged`); continue; }
-        found.push({ ...s, messageId: mail.messageId || `uid${s.uid}`, text: mail.text || "", unverified: failed ? failed[1].toUpperCase() : "" });
+        found.push({ ...s, messageId: mail.messageId || `uid${s.uid}`, text: mail.text || "", files: draftFiles(mail.attachments), unverified: failed ? failed[1].toUpperCase() : "" });
       }
     } finally {
       lock.release();
@@ -164,6 +165,24 @@ async function fetchEmails(since, keep, seenSupplier = new Set(), isKnown = () =
   found.supplier = supplierMails;
   found.trail = trail;
   return found;
+}
+
+async function fetchFilesFor(messageId) {
+  const client = new ImapFlow({ host: process.env.IMAP_HOST || "imap.gmail.com", port: Number(process.env.IMAP_PORT) || 993, secure: true, auth: { user: process.env.GMAIL_USER, pass: String(process.env.GMAIL_APP_PASSWORD).replace(/\s+/g, "") }, logger: false, socketTimeout: 20000 });
+  await client.connect();
+  try {
+    const lock = await client.getMailboxLock("INBOX", { readOnly: true });
+    try {
+      const uids = (await client.search({ header: { "message-id": messageId } }, { uid: true })) || [];
+      if (!uids.length) return [];
+      const msg = await client.fetchOne(String(uids[uids.length - 1]), { source: true }, { uid: true });
+      return msg?.source ? draftFiles((await simpleParser(msg.source)).attachments) : [];
+    } finally {
+      lock.release();
+    }
+  } finally {
+    await client.logout().catch(() => {});
+  }
 }
 
 export async function GET(req) {
@@ -196,6 +215,18 @@ export async function POST(req) {
   if (new URL(req.url).searchParams.get("autofix") === "dry" && hasKey(req)) {
     const b = await req.json().catch(() => ({}));
     return NextResponse.json(await dryRun({ db: supabaseAdmin, address: b.address, text: b.text }), NO_STORE);
+  }
+  if (new URL(req.url).searchParams.get("draft") === "dry" && hasKey(req)) {
+    const b = await req.json().catch(() => ({}));
+    const { data: lead } = await supabaseAdmin.from("leads").select("id,name,phone,email,address,jobType,notes,status").eq("id", String(b.leadId || "")).maybeSingle();
+    if (!lead) return NextResponse.json({ error: "No such lead" }, { status: 404 });
+    const started = Date.now();
+    try {
+      const r = await draftFor({ db: supabaseAdmin, lead: { ...lead, notes: b.notes ?? lead.notes }, text: b.text, subject: b.subject, files: b.files || [], attempt: b.attempt || 1, timeout: 52000 });
+      return NextResponse.json({ ...r, seconds: Math.round((Date.now() - started) / 1000) }, NO_STORE);
+    } catch (e) {
+      return NextResponse.json({ error: String(e?.message || e).slice(0, 300), seconds: Math.round((Date.now() - started) / 1000) }, NO_STORE);
+    }
   }
   // remember that the outside timer (cron-job.org) is calling, so the Board can say whether it's set up
   if (hasKey(req)) await supabaseAdmin.from("expenses").upsert({ id: "sys-timer", category: "System", description: JSON.stringify({ last: new Date().toISOString() }), amount: "0", date: new Date().toISOString().slice(0, 10) });
@@ -270,6 +301,7 @@ export async function POST(req) {
         leads.push(row);
         created.push(row.name);
         trace(e, "made a new lead from your website form");
+        if (worthDrafting(row.notes)) await queueDraft(supabaseAdmin, { key: `new-${row.id}`, leadId: row.id, text: row.notes });
         alerts.push({ title: `New website enquiry: ${row.name}`, body: `${[row.address, row.jobType].filter(Boolean).join(" · ") || "Quote request"}. A text is written and ready to send.`, tag: `lead-${row.id}`, url: "/" });
         continue;
       }
@@ -284,6 +316,7 @@ export async function POST(req) {
         leads.push(row);
         created.push(row.name);
         trace(e, "made a new hipages lead");
+        if (worthDrafting(row.notes)) await queueDraft(supabaseAdmin, { key: `new-${row.id}`, leadId: row.id, text: row.notes });
         alerts.push({ title: `New hipages lead: ${row.name || "someone"}`, body: `${[row.address, row.jobType].filter(Boolean).join(" · ") || "Job details are in"}. Reply now, the first text wins.`, tag: `lead-${row.id}`, url: "/?tab=leads" });
         console.log("inbox: new lead added from a hipages job-details email");
         continue;
@@ -343,6 +376,7 @@ export async function POST(req) {
           if (dec && (dec.ambiguous || !(await saveDecision(supabaseAdmin, dec)))) dec = null;
           else if (dec) await decisionAlert(supabaseAdmin, dec);
         }
+        if (!dec && !e.unverified && worthDrafting(`${e.subject}\n${fresh}`, e.files?.length > 0) && (await queueDraft(supabaseAdmin, { key: msgId, leadId: lead.id, text: fresh, subject: e.subject, messageId: e.messageId, hasFiles: e.files?.length > 0 }))) trace(e, `matched ${lead.name || "a lead"}: checking whether it needs a quote drafted`);
         const change = applyClientMessage(lead, e.text, e.receivedAt, { skipCancel: !!dec, display: e.display, address: e.address });
         if (!change && !dec) continue;
         const patch = { ...(change?.patch || {}) };
@@ -424,6 +458,7 @@ export async function POST(req) {
       leads.push(row);
       created.push(row.name);
       trace(e, e.unverified ? `made a new lead, but Gmail's ${e.unverified} check on the sender failed, so check it's genuine` : "made a new lead");
+      if (!e.unverified && worthDrafting(`${e.subject}\n${bodyText}`, e.files?.length > 0)) await queueDraft(supabaseAdmin, { key: String(e.messageId), leadId: row.id, text: bodyText, subject: e.subject, messageId: e.messageId, hasFiles: e.files?.length > 0 });
       // a first reply is written and waits on the Board: nothing is sent until you press Send
       const drafted = await saveReplyDraft(supabaseAdmin, row, { subject: e.subject, messageId: e.messageId, hasPhotos: (e.attachments || []).some((a) => /^image\//i.test(a.type)) });
       alerts.push({ title: `New enquiry: ${row.name || "someone"}`, body: `${[row.address, row.jobType].filter(Boolean).join(" · ") || "From an email"}${drafted ? ". A reply is ready to check and send." : ""}${e.unverified ? " Gmail couldn't verify who sent it, so check it's genuine." : ""}`, tag: `lead-${row.id}`, url: drafted ? "/" : "/?tab=leads" });
@@ -486,8 +521,9 @@ export async function POST(req) {
     if (hasKey(req)) {
       try { await calendarRound(supabaseAdmin); } catch (e) { console.log("inbox: calendar sync failed —", String(e?.message || e).slice(0, 120)); }
     }
+    const drafted = await runDraftQueue(supabaseAdmin, { files: new Map(emails.filter((e) => e.files?.length).map((e) => [e.messageId, e.files])), fetchFiles: fetchFilesFor, timeLeft: 57000 - (Date.now() - startedAt.getTime()) });
     lastRun = Date.now();
-    return NextResponse.json({ configured: true, alerted, supplierQueued, checked: emails.length, created: created.length, updated: updated.length, names: created, changes: updated, alreadyHave, unreadable, remembers: canRemember });
+    return NextResponse.json({ configured: true, drafted: drafted?.created || [], alerted, supplierQueued, checked: emails.length, created: created.length, updated: updated.length, names: created, changes: updated, alreadyHave, unreadable, remembers: canRemember });
   } catch (e) {
     lastRun = Date.now();
     const msg = String(e?.message || e);
