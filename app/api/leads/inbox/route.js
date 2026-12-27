@@ -222,8 +222,9 @@ export async function POST(req) {
     if (!lead) return NextResponse.json({ error: "No such lead" }, { status: 404 });
     const started = Date.now();
     try {
-      const r = await draftFor({ db: supabaseAdmin, lead: { ...lead, notes: b.notes ?? lead.notes }, text: b.text, subject: b.subject, files: b.files || [], attempt: b.attempt || 1, timeout: 52000 });
-      return NextResponse.json({ ...r, seconds: Math.round((Date.now() - started) / 1000) }, NO_STORE);
+      const files = b.files?.length ? b.files : b.messageId ? await fetchFilesFor(String(b.messageId)) : []; // the same way a queued email gets its attachments
+      const r = await draftFor({ db: supabaseAdmin, lead: { ...lead, notes: b.notes ?? lead.notes }, text: b.text, subject: b.subject, files, attempt: b.attempt || 1, timeout: Math.max(20000, 54000 - (Date.now() - started)) });
+      return NextResponse.json({ ...r, attached: files.map((f) => `${f.mediaType} ${Math.round(f.base64.length * 0.75 / 1024)}KB`), seconds: Math.round((Date.now() - started) / 1000) }, NO_STORE);
     } catch (e) {
       return NextResponse.json({ error: String(e?.message || e).slice(0, 300), seconds: Math.round((Date.now() - started) / 1000) }, NO_STORE);
     }
