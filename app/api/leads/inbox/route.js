@@ -42,7 +42,7 @@ import { renderPdf } from "@/lib/pdf";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+export const maxDuration = 120; // drafting a quote from a big set of plans can take the best part of a minute
 
 const NO_STORE = { headers: { "Cache-Control": "no-store" } };
 const FIRST_LOOK_DAYS = 3; // how far back to look the first time (or if the "last checked" note can't be saved)
@@ -223,8 +223,8 @@ export async function POST(req) {
     const started = Date.now();
     try {
       const files = b.files?.length ? b.files : b.messageId ? await fetchFilesFor(String(b.messageId)) : []; // the same way a queued email gets its attachments
-      const r = await draftFor({ db: supabaseAdmin, lead: { ...lead, notes: b.notes ?? lead.notes }, text: b.text, subject: b.subject, files, attempt: b.attempt || 1, timeout: Math.max(20000, 54000 - (Date.now() - started)) });
-      return NextResponse.json({ ...r, attached: files.map((f) => `${f.mediaType} ${Math.round(f.base64.length * 0.75 / 1024)}KB`), seconds: Math.round((Date.now() - started) / 1000) }, NO_STORE);
+      const r = await draftFor({ db: supabaseAdmin, lead: { ...lead, notes: b.notes ?? lead.notes }, text: b.text, subject: b.subject, files, attempt: b.attempt || 1, timeout: Math.max(20000, 110000 - (Date.now() - started)) });
+      return NextResponse.json({ ...r, limit: maxDuration, attached: files.map((f) => `${f.mediaType} ${Math.round(f.base64.length * 0.75 / 1024)}KB`), seconds: Math.round((Date.now() - started) / 1000) }, NO_STORE);
     } catch (e) {
       return NextResponse.json({ error: String(e?.message || e).slice(0, 300), seconds: Math.round((Date.now() - started) / 1000) }, NO_STORE);
     }
@@ -522,7 +522,7 @@ export async function POST(req) {
     if (hasKey(req)) {
       try { await calendarRound(supabaseAdmin); } catch (e) { console.log("inbox: calendar sync failed —", String(e?.message || e).slice(0, 120)); }
     }
-    const drafted = await runDraftQueue(supabaseAdmin, { files: new Map(emails.filter((e) => e.files?.length).map((e) => [e.messageId, e.files])), fetchFiles: fetchFilesFor, timeLeft: 57000 - (Date.now() - startedAt.getTime()) });
+    const drafted = await runDraftQueue(supabaseAdmin, { files: new Map(emails.filter((e) => e.files?.length).map((e) => [e.messageId, e.files])), fetchFiles: fetchFilesFor, timeLeft: 112000 - (Date.now() - startedAt.getTime()) });
     lastRun = Date.now();
     return NextResponse.json({ configured: true, drafted: drafted?.created || [], alerted, supplierQueued, checked: emails.length, created: created.length, updated: updated.length, names: created, changes: updated, alreadyHave, unreadable, remembers: canRemember });
   } catch (e) {
