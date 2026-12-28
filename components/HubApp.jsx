@@ -54,6 +54,7 @@ import ClientPicker from "./ClientPicker";
 import { clientOptions } from "@/lib/clientPick";
 import { isPalingQuote, palingSide, setPalingSide } from "@/lib/palingSide";
 import { splitQuote, splitInvoice } from "@/lib/splitDoc";
+import { fingerprint, readUnsaved, writeUnsaved, clearUnsaved, listUnsaved } from "@/lib/unsavedQuotes";
 import PushAlerts from "./PushAlerts";
 import JobChecks from "./JobChecks";
 import LeadSources from "./LeadSources";
@@ -142,8 +143,9 @@ function EmptyState({ icon: Icon, title, hint, onAdd, addLabel }) {
 }
 
 function Modal({ title, onClose, children }) {
+  const downOutside = useRef(false); // selecting text and letting go past the edge isn't a click outside
   return (
-    <div className="modal-overlay" onClick={onClose}>
+    <div className="modal-overlay" onMouseDown={(e) => { downOutside.current = e.target === e.currentTarget; }} onClick={(e) => { if (downOutside.current && e.target === e.currentTarget) onClose(); }}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <span>{title}</span>
@@ -1566,6 +1568,14 @@ function Quotes({ expenses = [], leads, quotes, setQuotes, setLeads, invoices, s
   const visibleQuotes = sortRows(quotes.filter((q) => (!statusFilter || q.status === statusFilter) && matchesQuery(quoteText(q), query)), sortMode, (q) => q.clientName, (q) => gstBreakdown(itemsTotal(q.items)).total);
   const quickFileInputRef = useRef(null);
   const previewNumber = () => `LFS${settings?.nextDocNumber || 458}`;
+  const [unsaved, setUnsaved] = useState([]);
+  useEffect(() => { setUnsaved(listUnsaved()); }, [modal, quotes]);
+  const carryOn = (u) => {
+    const saved = quotes.find((q) => q.id === u.key);
+    if (saved) setModal({ mode: "edit", data: saved });
+    else setModal({ mode: "new", dupKey: Date.now(), data: { ...u.form, docNumber: previewNumber(), _unsavedKey: u.key } });
+  };
+  const unsavedShown = unsaved.filter((u) => u.key.startsWith("new-") || quotes.some((q) => q.id === u.key));
 
   // Sum of any invoices already paid against this quote (deposit or part-payment),
   // so the final invoice can suggest subtracting what's already been collected.
@@ -1784,6 +1794,15 @@ function Quotes({ expenses = [], leads, quotes, setQuotes, setLeads, invoices, s
         </div>
       </div>
       {quickScanError && <p className="calc-note" style={{ color: "var(--bad)", marginBottom: 14 }}>{quickScanError}</p>}
+      {unsavedShown.map((u) => (
+        <div className="panel" key={u.key}>
+          <p style={{ margin: "0 0 8px" }}>Not saved yet: {u.key.startsWith("new-") ? "a new quote" : u.form.docNumber} for {u.form.clientName || "no name yet"}.</p>
+          <div className="text-actions">
+            <button className="btn-primary small" onClick={() => carryOn(u)}>Carry on</button>
+            <button className="btn-ghost small" onClick={() => { if (window.confirm("Throw away these unsaved changes?")) { clearUnsaved(u.key); setUnsaved(listUnsaved()); } }}>Throw away</button>
+          </div>
+        </div>
+      ))}
       {autoDeposit && (
         <div className="panel" style={{ borderColor: "var(--good)" }}>
           <p style={{ margin: "0 0 8px" }}><Check size={15} style={{ verticalAlign: "-2px" }} /> Deposit invoice {autoDeposit.docNumber} ({money(autoDeposit.total)}) was made for {autoDeposit.name || "the client"}. It hasn't been sent: email it from Invoices when you're ready.</p>
@@ -1919,7 +1938,39 @@ function FinalInvoiceModal({ quote, suggestedDeposit, onClose, onCreate }) {
 }
 
 function QuoteModal({ pickOptions, initial, settings, materials, onClose, onSave, onSkip, onDelete, onDuplicate, onVariant, draftChecks = [], leads = [], onSplit, onFinalInvoice, onCreateDeposit, depositInvoice, allQuotes = [], wetDays = null, onTexted }) {
-  const [form, setForm] = useState({ clientName: "", clientPhone: "", address: "", suburb: "", jobType: JOB_TYPES[0], status: "Draft", date: today(), items: [], jobLength: "", fenceHeight: "1.8", distanceKm: "", employees: "", labourRateType: LABOUR_RATES[0].id, hours: "", removalLength: "", materialsCost: 0, docNumber: "", depositPercent: "10", notes: "", startDate: "", ...initial });
+  // Unsaved work on this quote is kept in this browser as you go (lib/unsavedQuotes.js) and picked up again next time.
+  const [unsavedKey] = useState(() => initial?.id || initial?._unsavedKey || `new-${uid()}`);
+  const [kept] = useState(() => readUnsaved(unsavedKey));
+  const [savedForm] = useState(() => {
+    const { _unsavedKey, ...given } = initial || {};
+    return { clientName: "", clientPhone: "", address: "", suburb: "", jobType: JOB_TYPES[0], status: "Draft", date: today(), items: [], jobLength: "", fenceHeight: "1.8", distanceKm: "", employees: "", labourRateType: LABOUR_RATES[0].id, hours: "", removalLength: "", materialsCost: 0, docNumber: "", depositPercent: "10", notes: "", startDate: "", ...given };
+  });
+  const [savedPrint] = useState(() => (initial?.id ? fingerprint(initial) : ""));
+  // "resumed": carrying on where you left off. "changed": the saved quote has moved on since, so you choose.
+  const [resume, setResume] = useState(() => (!kept ? "" : !initial?.id || kept.savedPrint === savedPrint ? "resumed" : "changed"));
+  const [form, setForm] = useState(() => (resume === "resumed" ? { ...savedForm, ...kept.form } : savedForm));
+  const baseline = useRef(resume === "resumed" ? kept.baseline : null); // the quote as it was before you touched it
+  const formNow = useRef(form);
+  formNow.current = form;
+  const finished = useRef(false);
+  const markBaseline = () => {
+    if (baseline.current === null) baseline.current = fingerprint(formNow.current);
+  };
+  useEffect(() => {
+    if (finished.current || baseline.current === null) return;
+    if (fingerprint(form) === baseline.current) clearUnsaved(unsavedKey);
+    else writeUnsaved(unsavedKey, { form, baseline: baseline.current, savedPrint });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [form]);
+  const forgetUnsaved = () => { finished.current = true; clearUnsaved(unsavedKey); };
+  const useSaved = () => { clearUnsaved(unsavedKey); baseline.current = null; setForm(savedForm); setResume(""); };
+  const useKept = () => {
+    baseline.current = fingerprint(savedForm);
+    // (where the quote is up to stays as saved: only your wording, prices and details come back)
+    const { status, lastEmailed, acceptedAt, acceptedByName, docNumber } = savedForm;
+    setForm({ ...savedForm, ...kept.form, status, lastEmailed, acceptedAt, acceptedByName, docNumber });
+    setResume("resumed");
+  };
   const [showCalc, setShowCalc] = useState(false);
   // things that look wrong against what the client said and what you usually charge (warnings only; nothing is changed)
   const checks = useMemo(() => (form.status === "Accepted" || form.status === "Declined" ? [] : checkQuote(form, { lead: leadForQuote(leads, form), quotes: allQuotes })), [form, leads, allQuotes]);
@@ -2196,6 +2247,22 @@ function QuoteModal({ pickOptions, initial, settings, materials, onClose, onSave
 
   return (
     <Modal title={initial?.id ? "Edit quote" : "New quote"} onClose={onClose}>
+      <div style={{ display: "contents" }} onPointerDownCapture={markBaseline} onKeyDownCapture={markBaseline}>
+      {resume === "resumed" && (
+        <div className="calc-preview" style={{ marginBottom: 12 }} role="status">
+          <p className="calc-note" style={{ margin: "0 0 6px" }}>Picked up where you left off. These changes aren't saved yet.</p>
+          <button type="button" className="btn-ghost small" onClick={useSaved}>{initial?.id ? "Go back to the saved version" : "Start again"}</button>
+        </div>
+      )}
+      {resume === "changed" && (
+        <div className="calc-preview" style={{ marginBottom: 12 }} role="status">
+          <p className="calc-note" style={{ margin: "0 0 6px" }}>You had unsaved changes here, but the quote has been changed since. This is the newer saved one.</p>
+          <div className="text-actions">
+            <button type="button" className="btn-ghost small" onClick={useKept}>Use my unsaved changes</button>
+            <button type="button" className="btn-ghost small" onClick={useSaved}>Throw them away</button>
+          </div>
+        </div>
+      )}
       {pickOptions && <ClientPicker options={pickOptions} onPick={(f) => setForm((x) => ({ ...x, clientName: f.clientName || x.clientName, clientPhone: f.clientPhone || "", clientEmail: f.clientEmail || "", address: f.address || "", suburb: f.suburb || "", billName: f.billName || "" }))} />}
       <div className="field-pair">
         <Field label="Client"><input value={form.clientName} onChange={(e) => set("clientName", e.target.value)} placeholder="Client name" /></Field>
@@ -2249,7 +2316,7 @@ function QuoteModal({ pickOptions, initial, settings, materials, onClose, onSave
                   {" "}({Number(form.depositPercent) || 10}%), due before the job starts. This saves the quote as it is first.
                 </span>
               </div>
-              <button type="button" className="btn-primary" onClick={() => onCreateDeposit(form)} disabled={!form.clientName || form.items.length === 0}>
+              <button type="button" className="btn-primary" onClick={() => { forgetUnsaved(); onCreateDeposit(form); }} disabled={!form.clientName || form.items.length === 0}>
                 <Receipt size={15} /> Create deposit invoice
               </button>
             </>
@@ -2515,7 +2582,7 @@ function QuoteModal({ pickOptions, initial, settings, materials, onClose, onSave
       )}
 
       <div className="modal-actions">
-        {onDelete && <button className="btn-danger" onClick={onDelete}><Trash2 size={15} /> Delete</button>}
+        {onDelete && <button className="btn-danger" onClick={() => { forgetUnsaved(); onDelete(); }}><Trash2 size={15} /> Delete</button>}
         {onDuplicate && <button className="btn-ghost" onClick={() => onDuplicate(form)}><Copy size={15} /> Duplicate</button>}
         {onVariant && ["Colorbond", "Timber fencing"].includes(jobTypeOfQuote(form)) && (
           <button className="btn-ghost" onClick={() => onVariant(form, jobTypeOfQuote(form) === "Colorbond" ? "Timber fencing" : "Colorbond")} title="Makes a new draft of this job in the other material, with that material's own lines, rates and notes">
@@ -2529,16 +2596,17 @@ function QuoteModal({ pickOptions, initial, settings, materials, onClose, onSave
         <button className="btn-ghost" onClick={() => setShowPreview(true)}><FileText size={15} /> Preview & PDF</button>
         {initial?.id && <button className="btn-ghost" onClick={() => setShowEmail(true)} title="Emails the saved quote with the PDF attached"><Mail size={15} /> Email quote</button>}
         {initial?.id && <button className="btn-ghost" onClick={() => setTextClient(true)} title="Opens a ready-written text to their number in Messages"><Send size={15} /> Text client</button>}
-        <button className="btn-primary" onClick={() => onSave(settle())} disabled={!form.clientName}><Check size={15} /> Save</button>
+        <button className="btn-primary" onClick={() => { const done = settle(); forgetUnsaved(); onSave(done); }} disabled={!form.clientName}><Check size={15} /> Save</button>
       </div>
       {linkFallback && (
         <p className="calc-note" style={{ padding: "0 18px 16px" }}>Couldn't copy automatically — here's the link to send: <strong style={{ userSelect: "all" }}>{linkFallback}</strong></p>
       )}
 
       {showPreview && <DocumentPreviewModal type="quote" data={form} onClose={() => setShowPreview(false)} />}
-      {splitting && <SplitModal kind="quote" doc={form} number={`LFS${settings?.nextDocNumber || 458}`} onClose={() => setSplitting(false)} onConfirm={(nb) => onSplit(form, nb)} />}
+      {splitting && <SplitModal kind="quote" doc={form} number={`LFS${settings?.nextDocNumber || 458}`} onClose={() => setSplitting(false)} onConfirm={(nb) => { forgetUnsaved(); onSplit(form, nb); }} />}
       {showEmail && <EmailModal kind="quote" id={initial.id} title="Email the quote" onClose={() => setShowEmail(false)} onSent={() => setForm((f) => (f.status === "Draft" ? { ...f, status: "Sent" } : f))} onText={String(form.clientPhone || "").replace(/\D/g, "").length >= 8 ? (res) => { setTextNums(res?.docNumbers || []); setShowEmail(false); setTextClient(true); } : null} />}
       {textClient && <TextClientModal kind="quote" name={form.clientName} phone={form.clientPhone} docNumber={form.docNumber} docNumbers={textNums.length ? textNums : outQuoteNumbers} onClose={() => setTextClient(false)} onOpened={onTexted} />}
+      </div>
     </Modal>
   );
 }
